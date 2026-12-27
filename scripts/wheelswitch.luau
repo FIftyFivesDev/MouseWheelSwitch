@@ -1,0 +1,746 @@
+--!strict
+-- WheelSwitch: mouse wheel switches weapons, or radio stations in a vehicle while no gun is out.
+-- Needs WheelSwitch.dll (VODKA\mods), which counts the wheel notches. It does not
+-- depend on VODKA's own "Scroll wheel switches weapons" and does not change it:
+-- while this script handles the wheel it only mutes the two game actions VODKA
+-- would use, so one notch never switches twice. In Larp More Better, which turns the
+-- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
+local VERSION = "1.1.1"
+local function log(m: string)
+    vise.log("wheelswitch: " .. m)
+end
+if not vise.native.available() then
+    log("no natives, not running")
+    return
+end
+
+local PAGE_ADDR = 0x57534D000000
+local UNARMED = 0x5595784F -- weaponspec_unarmed_default
+local RADIO_OFF = 0x077E9145
+local SETTLE_S = 1.2 -- a new weapon / station needs a moment before the game reports it
+local ACTIONS = { vise.joaat("INPUT_NEXT_WEAPON"), vise.joaat("INPUT_PREV_WEAPON") }
+local OPEN_WHEEL = vise.joaat("INPUT_OPEN_WHEEL_MENU")
+
+-- Wheel order; true = one-handed, usable from a vehicle. The game names carried
+-- weapons by their weaponspec hash (joaat "weaponspec_pistol_military_default"),
+-- not by the weapon type (WEAPON_PISTOL_MILITARY). Throwables and tools are left out.
+local WEAPONS: { { any } } = {
+    { 0xA856495A, false }, -- Aluminum Bat - Melee
+    { 0x29E48687, false }, -- Baseball Bat - Melee
+    { 0x304358ED, false }, -- Baton - Melee
+    { 0xE9578D10, false }, -- Brass Knuckles - Melee
+    { 0x8D6185FC, false }, -- Bushcraft Knife - Melee
+    { 0x98E79C22, false }, -- Chef's Knife - Melee
+    { 0xF59F9D17, false }, -- Claw Hammer - Melee
+    { 0xD5B28DE0, false }, -- Cleaver - Melee
+    { 0x92B24A47, false }, -- Club Hammer - Melee
+    { 0x4969611C, false }, -- Combat Knife - Melee
+    { 0xD39BACD9, false }, -- Crowbar - Melee
+    { 0xEC26DA4A, false }, -- Diving Knife - Melee
+    { 0xBB98E9A9, false }, -- EDC Knife - Melee
+    { 0x1F1A340C, false }, -- Fillet Knife - Melee
+    { 0x6B992EEE, false }, -- Hunting Knife - Melee
+    { 0xED6E6008, false }, -- Machete - Melee
+    { 0x72E7B75C, false }, -- Mallet - Melee
+    { 0x2EDAFB4B, false }, -- Pipe - Melee
+    { 0xDC972F17, false }, -- Pipe Wrench - Melee
+    { 0x25DCBACC, false }, -- Pool Cue - Melee
+    { 0xFB1F3128, false }, -- Shovel - Melee
+    { 0x027DF103, false }, -- Sledgehammer - Melee
+    { 0x44B3E022, false }, -- Spade - Melee
+    { 0xA17B7528, false }, -- Survival Knife - Melee
+    { 0x3DEF9F33, false }, -- Switchblade - Melee
+    { 0xC64CC482, false }, -- Torque Wrench - Melee
+    { 0x8A545EC9, false }, -- Vegetable Knife - Melee
+    { 0x6531E559, false }, -- Wrench - Melee
+    { 0x3BB4EDF6, false }, -- Claw Hammer - Melee
+    { 0x573FE73A, false }, -- Claw Hammer - Melee
+    { 0x2ADA4BA0, false }, -- Pipe Wrench - Melee
+    { 0x57DF654F, false }, -- Shovel - Melee
+    { 0xCD41EFD4, false }, -- Shovel - Melee
+    { 0x535741A4, false }, -- Wrench - Melee
+    { 0x63701876, true }, -- Duke 1922 - Pistol
+    { 0x29EB8AE0, true }, -- Fairview Kalinga .50 - Pistol
+    { 0xB46F4EFE, true }, -- Girardi ES18 - Pistol
+    { 0x362C337E, true }, -- Girardi ES9 - Pistol
+    { 0x5875B5DC, true }, -- Klose K17 - Pistol
+    { 0x58A6DAA2, true }, -- Klose K17 MCD - Pistol
+    { 0x9FCAD864, true }, -- Schlamm DRX - Pistol
+    { 0xA0F6D6A7, true }, -- Scorpio Nipper .38 - Pistol
+    { 0x7F0243FE, true }, -- Pistol
+    { 0x63900E61, true }, -- Duke Mustang .357 - Revolver
+    { 0xB0942FB7, true }, -- Hawk & Little .38 - Revolver
+    { 0x796A1F2A, true }, -- Hawk & Little Morgan - Revolver
+    { 0xA96D4140, true }, -- Scorpio Akulus - Revolver
+    { 0x40C2BFB8, true }, -- Wortham WCR1 - Revolver
+    { 0xCECD88AB, true }, -- Arras Flasher - Flare gun
+    { 0xF591E1D5, true }, -- Coil Shocker - Stun gun
+    { 0x3B209582, true }, -- Deever Tech DSG - SMG
+    { 0x241C85A2, true }, -- Wortham W-10 - SMG
+    { 0x817F229B, true }, -- Zhang Wu Type 9 - SMG
+    { 0x78F78BAD, false }, -- AdB PD-90 - SMG
+    { 0x5EA6E528, false }, -- BZI Vatra - SMG
+    { 0x42A2194A, false }, -- Schlamm DW-9 - SMG
+    { 0x9B877501, false }, -- Vom Feuer VF5 - SMG
+    { 0xEDDA1BF8, false }, -- Vom Feuer VF5C - SMG
+    { 0x73C0E6BD, false }, -- Fortune & Son Gorse 425 - Shotgun
+    { 0xF238661C, false }, -- Fortune & Son Moreland 850 - Shotgun
+    { 0x2E40179C, false }, -- Girardi AZ1200 - Shotgun
+    { 0xA4C51AAE, false }, -- Girardi Super400 - Shotgun
+    { 0x218CBD7D, false }, -- Girardi Verro - Shotgun
+    { 0x8A47693C, false }, -- Goodwin Comshot 12 - Shotgun
+    { 0x62315124, false }, -- Kozlov KVGA-12 - Shotgun
+    { 0x6EE185AC, false }, -- Mason & Keen Longshot - Shotgun
+    { 0xDD26FA33, false }, -- Mason & Keen Shortstraw - Shotgun
+    { 0x3A7F4DE1, false }, -- Shrewsbury Drifter - Shotgun
+    { 0xF6A49C8C, false }, -- Shrewsbury Hobo - Shotgun
+    { 0xE33BF980, false }, -- Shotgun
+    { 0xD20C3144, false }, -- AdB FRA - Rifle
+    { 0x298D4E30, false }, -- Duke 556 - Rifle
+    { 0x1CDD313E, false }, -- Hillinger Heathen - Rifle
+    { 0x01B42DD9, false }, -- Kozlov Hind - Rifle
+    { 0x5DD5E66D, false }, -- Kozlov KZ-59 - Rifle
+    { 0xB371B958, false }, -- Vom Feuer VF-G1 - Rifle
+    { 0xE685E32F, false }, -- Hawk & Little Mediator - Rifle
+    { 0xACBF3E81, false }, -- Hillinger M306 - Rifle
+    { 0xCF339C0D, false }, -- Hillinger M306 TMR - Rifle
+    { 0x77080F3E, false }, -- Wortham W-14 - Rifle
+    { 0x5694B416, false }, -- Wortham W-22 - Rifle
+    { 0xA13BCF8E, false }, -- Assault Rifle
+    { 0xF6F083A9, false }, -- Fairview FF-50 - Sniper rifle
+    { 0x2F824957, false }, -- Fairview FF-SR - Sniper rifle
+    { 0x13A8DC79, false }, -- Fortune & Son Laird 350 - Sniper rifle
+    { 0x3DB03763, false }, -- Shrewsbury SM-69 - Sniper rifle
+    { 0xC4E9D4ED, false }, -- Shrewsbury SMS-01 - Sniper rifle
+    { 0xD1882243, false }, -- AdB M350 Combat MG - Machine gun
+    { 0xF2FB85F4, false }, -- Goodwin LMG 6 - Machine gun
+    { 0x9C7767FE, false }, -- Arras Bullhead - Speargun
+    { 0x7115D13A, false }, -- Deever Tech GLR40 - Launcher
+    { 0x1FEF3CBD, false }, -- Hauners H-AT RPG - Launcher
+    { 0x9A605B86, false }, -- Hillinger Boomer - Launcher
+    { 0x5DDF8E20, false }, -- Hauners H-AT (Homing) - Launcher
+}
+
+-- ---------------------------------------------------------------- settings
+local function stored(key: string, default: boolean): boolean
+    local v = vise.storage.get(key)
+    return if type(v) == "boolean" then v else default
+end
+local opt: { [string]: boolean } = {
+    weapons = stored("weapons", true),
+    radio = stored("radio", true),
+    unarmed = stored("unarmed", false),
+    reverse = stored("reverse", false),
+    station = stored("station", true),
+}
+-- Sensitivity = wheel notches needed for one step.
+local LEVELS = { "High (every notch)", "Medium (2 notches)", "Low (3 notches)", "Very low (4 notches)" }
+local function stored_level(key: string): number
+    local v = vise.storage.get(key)
+    return if type(v) == "number" and LEVELS[v] ~= nil then v else 1
+end
+local notches: { [string]: number } = { weapon = stored_level("weapon_notches"), radio = stored_level("radio_notches") }
+
+-- Station label sizes: icon and text height on a 1080-line screen.
+local SIZES = {
+    { name = "Small", icon = 48, text = 20 },
+    { name = "Medium", icon = 64, text = 24 },
+    { name = "Large", icon = 80, text = 27 },
+    { name = "Very large", icon = 96, text = 30 },
+}
+local stored_size = vise.storage.get("station_size")
+local size = if type(stored_size) == "number" and SIZES[stored_size] ~= nil then stored_size else 2
+local preview = false -- show the label once so the new size can be seen
+
+local bridge: any = nil
+local okmenu, MenuBridge = pcall(require, "menu_bridge")
+if okmenu and type(MenuBridge) == "table" then
+    bridge = (MenuBridge :: any).new()
+    local page = bridge:add_menu("wheelswitch", "Mouse Wheel Switch", "Mouse wheel: weapons, and radio in vehicles.")
+    local function toggle(key: string, title: string, text: string)
+        page:add_toggle(key, title, text, opt[key], function(value: boolean)
+            opt[key] = value
+            vise.storage.set(key, value)
+            log(key .. ": " .. (if value then "ON" else "OFF"))
+        end)
+    end
+    toggle("weapons", "Wheel switches weapons", "Scroll down = next weapon, up = previous. Off leaves the wheel to VODKA or LMB. Default: On.")
+    toggle("radio", "Wheel changes radio in vehicles", "On: in a vehicle the wheel changes the radio station while your gun is hidden, and switches guns while a gun is out. Off: it always switches guns. Default: On.")
+    toggle("unarmed", "Include empty hands", "Putting the weapon away is one of the steps. Default: Off.")
+    toggle("reverse", "Reverse wheel direction", "Scroll up = next, down = previous. Default: Off.")
+    toggle("station", "Show radio station", "Shows the station's icon and name at the top of the screen when the wheel changes the station. Default: On.")
+    local function sensitivity(key: string, title: string)
+        local id = key .. "_sensitivity"
+        local function label(): string
+            return title .. ": " .. LEVELS[notches[key]]
+        end
+        page:add_action(id, label(), "Click to change how far you scroll for one step: High, Medium, Low, Very low. Default: High.", function()
+            notches[key] = notches[key] % #LEVELS + 1
+            vise.storage.set(key .. "_notches", notches[key])
+            page:set_label(id, label())
+            log(label())
+        end)
+    end
+    local function size_label(): string
+        return "Radio station size: " .. SIZES[size].name
+    end
+    page:add_action("station_size", size_label(), "Click to change the size of the station's icon and name: Small, Medium, Large, Very large. In a vehicle the new size is shown for a moment. Default: Medium.", function()
+        size = size % #SIZES + 1
+        vise.storage.set("station_size", size)
+        page:set_label("station_size", size_label())
+        preview = true
+        log(size_label())
+    end)
+    sensitivity("weapon", "Weapon sensitivity")
+    sensitivity("radio", "Radio sensitivity")
+    bridge:sync(true)
+else
+    log("VISE menu bridge unavailable, using saved settings")
+end
+
+-- ---------------------------------------------------------------- helpers
+local complained: { [string]: boolean } = {}
+local function call(name: string, sig: string, ...: any): any
+    local ok, r = pcall(vise.native.call, name, sig, ...)
+    if ok then
+        return r
+    end
+    if not complained[name] then
+        complained[name] = true
+        log(name .. " failed: " .. tostring(r))
+    end
+    return nil
+end
+local last_note = ""
+local function note(m: string) -- on change only
+    if m ~= last_note then
+        last_note = m
+        log(m)
+    end
+end
+
+local scene_until = 0.0
+pcall(function()
+    vise.events.on("hotcoffee_scene", function(p: any)
+        scene_until = if type(p) == "table" and p.active == false then 0.0 else vise.time.clock() + 1.5
+    end)
+end)
+
+local seen_up, seen_down, seen_ignored = -1, -1, 0
+local hook_ready = false
+local in_lmb, notches_seen = false, 0
+-- Notches since the last tick (down positive), or nil without the DLL.
+local function wheel_steps(): number?
+    local ok, page = pcall(function(): buffer?
+        return vise.memory.read(PAGE_ADDR, 28)
+    end)
+    if not ok or page == nil or buffer.len(page) < 28 or buffer.readstring(page, 0, 8) ~= "WHEELSW1" then
+        return nil
+    end
+    hook_ready, in_lmb = buffer.readu32(page, 20) == 1, buffer.readu32(page, 24) == 1
+    local up, down, ignored = buffer.readu32(page, 8), buffer.readu32(page, 12), buffer.readu32(page, 16)
+    local steps = if seen_up < 0 then 0 else (down - seen_down) - (up - seen_up)
+    if seen_up >= 0 and ignored ~= seen_ignored then
+        note("wheel ignored: mouse pointer visible")
+    end
+    seen_up, seen_down, seen_ignored = up, down, ignored
+    notches_seen = up + down + ignored
+    return steps
+end
+
+local REST_S = 1.0 -- a pause this long forgets a half-finished step
+local rest, rest_at, rest_for = 0, 0.0, ""
+-- Turns notches into steps at the chosen sensitivity.
+local function to_steps(moved: number, key: string): number
+    local c = vise.time.clock()
+    if key ~= rest_for or c - rest_at > REST_S or (moved > 0) ~= (rest > 0) then
+        rest = 0
+    end
+    rest_for, rest_at = key, c
+    rest += moved
+    local steps = if rest > 0 then rest // notches[key] else -(-rest // notches[key])
+    rest -= steps * notches[key]
+    return steps
+end
+
+-- ---------------------------------------------------------------- weapons
+local want: number? = nil -- weapon asked for and not in hand yet
+local want_from, want_at, want_forced = 0, 0.0, false
+
+local function held(ped: string): number
+    local b = buffer.create(8)
+    if call("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", ped, b, 0, false) ~= true then
+        return UNARMED
+    end
+    return buffer.readu32(b, 0)
+end
+local function equip(ped: string, hash: number, now: boolean)
+    call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", ped, hash, now, 0, false, false, 4)
+end
+local function step(list: { number }, current: number, steps: number): number
+    local at = table.find(list, current)
+    if at == nil then
+        at = if steps > 0 then 0 else 1 -- not in the list: start at its first / last entry
+    end
+    return list[((at :: number) - 1 + steps) % #list + 1]
+end
+local function switch_weapon(ped: string, steps: number, seated: boolean)
+    local list: { number } = {}
+    if opt.unarmed then
+        table.insert(list, UNARMED)
+    end
+    for _, w in WEAPONS do
+        if (w[2] or not seated) and call("WEAPON::HAS_PED_GOT_WEAPON", "h,u32,i32,b->b", ped, w[1], 0, false) == true then
+            table.insert(list, w[1])
+        end
+    end
+    local current = held(ped)
+    local from = want or current -- fast scrolling counts on from the weapon being drawn
+    if #list == 0 or (#list == 1 and list[1] == from) then
+        note("no other weapon to switch to")
+        return
+    end
+    local target = step(list, from, steps)
+    if target == from then
+        return
+    end
+    want, want_from, want_at, want_forced = target, current, vise.time.clock(), false
+    equip(ped, target, false)
+    note(string.format("weapon 0x%08X -> 0x%08X (%d to choose from)", from, target, #list))
+end
+local function follow_weapon(ped: string)
+    if want == nil then
+        return
+    end
+    local now = held(ped)
+    if now == want then
+        want = nil
+    elseif vise.time.clock() - want_at > SETTLE_S then
+        if now == want_from and not want_forced then
+            want_forced, want_at = true, vise.time.clock()
+            equip(ped, want :: number, true)
+        else
+            if now == want_from then
+                log(string.format("the game refused weapon 0x%08X", want :: number))
+            end
+            want = nil
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- station label
+-- Icon and name at the top middle, drawn as game sprites (they show with frame
+-- generation). Both come from the running game: the station's record has its text label
+-- and the key of its picture; VISE has the game load the picture. Nothing is shipped.
+local SHOW_S, FADE_S = 2.2, 0.3
+local WARM_S = 10 -- how long to wait for the game's font on the first ride
+local TOP = 40
+local SPRITE_SIG = "u64,u64,f32,f32,f32,f32,f32,i32,i32,i32,i32,f32,f32,f32,f32->"
+local okd, sprites: any = pcall(require, "ui_kit_draw")
+if not okd or type(sprites) ~= "table" then
+    log("no station label: ui_kit_draw is missing (" .. tostring(sprites) .. ")")
+    sprites = nil
+end
+-- Tequila's native engine shows the wrong parts of the font sheet VISE builds from the
+-- game's files (scrambled letters); the kit's own font is fine there. Its game program has
+-- a section ".pcdata" that the original does not have. Everywhere else, and whenever this
+-- cannot be read, the game's own font stays.
+local kit_font: boolean? = nil -- nil = not looked yet
+local function native_tequila(): boolean
+    local okb, base = pcall(vise.native.call, "VISE::_GAME_IMAGE_BASE", "->u64")
+    if not okb or (type(base) ~= "string" and type(base) ~= "number") then
+        return false
+    end
+    local ok, found = pcall(function(): boolean
+        local head = vise.memory.read(base :: any, 4096) :: buffer
+        local pe = buffer.readu32(head, 60)
+        local first = pe + 24 + buffer.readu16(head, pe + 20)
+        for i = 0, buffer.readu16(head, pe + 6) - 1 do
+            if buffer.readstring(head, first + i * 40, 7) == ".pcdata" then
+                return true
+            end
+        end
+        return false
+    end)
+    return ok and found
+end
+if sprites ~= nil and type(sprites.hooks) == "table" then -- an older ui_kit has no hooks
+    local hooks: any = sprites.hooks
+    hooks.game_atlas = function(): (any, any)
+        if kit_font == nil then
+            kit_font = native_tequila()
+            if kit_font then
+                log("Tequila native: station names in the kit's own font")
+            end
+        end
+        if kit_font then
+            return nil, "Tequila native shows its letters scrambled"
+        end
+        local ui: any = (vise :: any).gameui
+        local get: any = if type(ui) == "table" then ui.game_atlas else nil
+        if get == nil then
+            return nil, "game ui bridge unavailable"
+        end
+        return (get :: any)()
+    end
+end
+type Station = { name: string, key: string? }
+local stations: { [number]: Station } = {}
+local holds: { [string]: boolean } = {} -- pictures VISE holds for us
+local label: Station? = nil
+local label_until = 0.0
+local warm_until: number? = nil
+
+local function station_info(hash: number): Station
+    local known = stations[hash]
+    if known ~= nil then
+        return known
+    end
+    local rec = buffer.create(32)
+    call("AUDIO::_GET_RADIO_STATION_INFO", "u32,buf->", hash, rec)
+    local found = buffer.readu32(rec, 0) == hash
+    local lo, hi = buffer.readu32(rec, 8), buffer.readu32(rec, 12)
+    local text = buffer.create(128)
+    local n = call("VISE::_GET_TEXT_LABEL", "u32,buf,i32->i32", if found then buffer.readu32(rec, 4) else hash, text, 128)
+    if type(n) ~= "number" or n <= 0 then -- the stations' labels are normally their own hash
+        n = call("VISE::_GET_TEXT_LABEL", "u32,buf,i32->i32", hash, text, 128)
+    end
+    local station: Station = {
+        name = if type(n) == "number" and n > 0 then buffer.readstring(text, 0, math.min(n, 127)) else "Radio",
+        key = if found and (lo ~= 0 or hi ~= 0) then string.format("0x%08X%08X", hi, lo) else nil,
+    }
+    stations[hash] = station
+    log(string.format("station 0x%08X: %s, picture %s", hash, station.name, tostring(station.key)))
+    return station
+end
+-- vise.gameui.<name>(key), or nil and the reason (an older VISE may not have it).
+local function gameui_call(name: string, key: string): (any, any)
+    local ok, a, b = pcall(function(): (any, any)
+        return (vise :: any).gameui[name](key)
+    end)
+    if ok then
+        return a, b
+    end
+    return nil, a
+end
+-- true: can be drawn; false: loading; nil: there is none.
+local function picture(key: string?): boolean?
+    if key == nil then
+        return nil
+    end
+    local loaded, why = gameui_call("texture_set", key)
+    if loaded ~= nil then
+        holds[key] = true
+        return loaded == true
+    end
+    if not complained[key] then
+        complained[key] = true
+        log("picture " .. key .. " not available: " .. tostring(why))
+    end
+    return nil
+end
+local function release_pictures(keep: { [string]: boolean }?)
+    for key in holds do
+        if keep == nil or not keep[key] then
+            holds[key] = nil
+            gameui_call("texture_set_release", key)
+        end
+    end
+end
+vise.on_unload(function(_reason: string)
+    release_pictures(nil)
+    if in_lmb then
+        pcall(vise.storage.set, "lmb", "0:0")
+    end
+end)
+
+-- Shows a station; its neighbours in the list are loaded ahead for the next notch.
+local function show_station(list: { number }, hash: number)
+    if not opt.station or sprites == nil then
+        return
+    end
+    label = station_info(hash)
+    label_until = vise.time.clock() + SHOW_S
+    local keep: { [string]: boolean } = {}
+    for _, h in { hash, step(list, hash, 1), step(list, hash, -1) } do
+        local key = station_info(h).key
+        if key ~= nil then
+            keep[key] = true
+        end
+    end
+    release_pictures(keep)
+    for key in keep do
+        picture(key)
+    end
+end
+
+local function draw_label(s: Station, alpha: number)
+    local W = sprites.width()
+    local icon_h, text_h = SIZES[size].icon, SIZES[size].text
+    local gap = math.floor(icon_h * 0.15 + 0.5)
+    local icon = picture(s.key)
+    local wide = sprites.measure(s.name, text_h, "bold")
+    local panel = 2 * math.ceil((math.max(wide, if icon ~= nil then icon_h else 0) + text_h * 1.6) / 2) -- whole pixels: no seams
+    local text_y = TOP + gap + (if icon ~= nil then icon_h + math.floor(gap * 0.6) else 0)
+    sprites.set_alpha(alpha)
+    sprites.round_rect(math.floor((W - panel) / 2), TOP, panel, math.ceil(text_y - TOP + text_h * 1.5), math.floor(text_h * 0.45), { 0, 0, 0, 0.55 })
+    if icon == true and sprites.backend() == "game" then
+        call("GRAPHICS::_DRAW_SPRITE_WITH_UV", SPRITE_SIG, s.key, s.key, 0.5, (TOP + gap + icon_h / 2) / 1080,
+            icon_h / W, icon_h / 1080, 0, 255, 255, 255, math.floor(alpha * 255 + 0.5), 0, 0, 1, 1)
+    end
+    sprites.text(s.name, W / 2, text_y, { size = text_h, face = "bold", align = "center" })
+    sprites.set_alpha(1)
+end
+-- Once per tick, last: sprites live for one game frame.
+local function label_tick(dt: number, seated: boolean)
+    if sprites == nil then
+        return
+    end
+    local now = vise.time.clock()
+    if preview then
+        preview = false
+        local hash = if seated and opt.station then call("AUDIO::_GET_PLAYER_RADIO_STATION_HASH", "->u32") or 0 else 0
+        if hash ~= 0 and hash ~= RADIO_OFF then
+            label, label_until = station_info(hash), now + SHOW_S
+        end
+    end
+    local left = label_until - now
+    if label ~= nil and (left <= 0 or not seated or not opt.station) then
+        label = nil
+        release_pictures(nil)
+    end
+    -- The first frames load the kit and the game's font: do that before a label needs them.
+    local warm = false
+    if seated and opt.radio and opt.station then
+        if warm_until == nil then
+            warm_until = now + WARM_S
+        end
+        warm = now < (warm_until :: number) and (sprites.backend() == nil or (not kit_font and sprites.font_source() ~= "game"))
+    end
+    if label == nil and not warm then
+        return
+    end
+    local ok, e = pcall(function()
+        sprites.begin_frame(dt)
+        if label ~= nil and not sprites.state.skipped then
+            draw_label(label :: Station, math.clamp(left / FADE_S, 0, 1))
+        end
+        sprites.end_frame()
+    end)
+    if not ok then
+        log("station label switched off: " .. tostring(e))
+        sprites = nil
+        release_pictures(nil)
+    end
+end
+
+-- ---------------------------------------------------------------- radio
+-- AUDIO::_CHANGE_ENTITY_RADIO_STATION does not take a station (it answered false for
+-- every one). A station goes in the settings block of _PUSH_PLAYER_RADIO_OVERRIDE,
+-- filled in like the game's own code does it when the player picks a station: priority
+-- 4, radio on. Picking a station in the game later clears it again. If the game does
+-- not follow, the same is tried once with the priority of scripts (8).
+local PRIORITIES = { 4, 8 }
+local priority = 1 -- index into PRIORITIES; the one that worked is kept
+local CHECK_S = 1.5
+local tuned: number? = nil
+local tuned_at = -100.0
+local check_at: number? = nil
+local tries = 0
+
+local function station_now(): number
+    return call("AUDIO::_GET_PLAYER_RADIO_STATION_HASH", "->u32") or 0
+end
+local function tune(ped: string, station: number): boolean
+    local b = buffer.create(64) -- 0..7 is a header the game skips; the rest is zero = not set
+    buffer.writeu32(b, 0x08, PRIORITIES[priority])
+    buffer.writeu32(b, 0x0C, station)
+    buffer.writeu32(b, 0x1C, 1) -- radio on
+    buffer.writei32(b, 0x24, -1)
+    buffer.writei32(b, 0x28, -1)
+    buffer.writeu8(b, 0x2C, 1)
+    buffer.writeu8(b, 0x30, 1)
+    if call("AUDIO::_PUSH_PLAYER_RADIO_OVERRIDE", "buf->b", b) == true then
+        return true
+    end
+    local vehicle = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    return type(vehicle) == "string" and vise.native.handle_valid(vehicle)
+        and call("AUDIO::_PUSH_ENTITY_RADIO_OVERRIDE", "h,buf->b", vehicle, b) == true
+end
+
+local function change_station(ped: string, steps: number)
+    if call("AUDIO::DOES_PLAYER_VEH_HAVE_RADIO", "->b") ~= true then
+        note("this vehicle has no radio")
+        return
+    end
+    local list: { number } = {}
+    for i = 0, math.min(call("AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS", "->i32") or 0, 64) - 1 do
+        local hash = call("AUDIO::GET_RADIO_STATION_NAME", "i32->u32", i)
+        if type(hash) == "number" and hash ~= 0 and hash ~= RADIO_OFF and table.find(list, hash) == nil then
+            table.insert(list, hash)
+        end
+    end
+    if #list == 0 then
+        note("the game lists no radio stations")
+        return
+    end
+    local now = station_now()
+    local from = if tuned ~= nil and vise.time.clock() - tuned_at < CHECK_S then tuned :: number else now
+    local target = step(list, from, steps)
+    tuned, tuned_at, tries = target, vise.time.clock(), 0
+    check_at = tuned_at + CHECK_S
+    local ok = tune(ped, target)
+    show_station(list, target)
+    note(string.format("radio 0x%08X -> 0x%08X (%d of %d, accepted: %s)", now, target, table.find(list, target) or 0, #list, tostring(ok)))
+end
+-- Did the game follow? Otherwise try the other priority once.
+local function follow_station(ped: string)
+    if check_at == nil or vise.time.clock() < (check_at :: number) then
+        return
+    end
+    check_at = nil
+    local now = station_now()
+    if now == tuned then
+        note(string.format("radio plays 0x%08X (priority %d)", now, PRIORITIES[priority]))
+    elseif tries < #PRIORITIES - 1 then
+        tries += 1
+        priority = priority % #PRIORITIES + 1
+        tuned_at = vise.time.clock()
+        check_at = tuned_at + CHECK_S
+        note(string.format("radio still 0x%08X, trying priority %d: %s", now, PRIORITIES[priority], tostring(tune(ped, tuned :: number))))
+    else
+        note(string.format("radio stayed on 0x%08X", now))
+        label_until = 0
+    end
+end
+
+-- ---------------------------------------------------------------- main
+local function busy(ped: string, radio: boolean): string?
+    if vise.time.clock() < scene_until then
+        return "scene"
+    elseif call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true) == true then
+        return "dead"
+    elseif vise.input.is_down("TAB") or call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, OPEN_WHEEL) == true then
+        return "weapon wheel open"
+    elseif call("MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", "h->b", ped) == true then
+        return "phone"
+    elseif radio then
+        return nil
+    elseif call("CAMERA::IS_GAMEPLAY_CAM_RENDERING", "->b") == false then
+        return "cutscene"
+    elseif call("WEAPON::_IS_WEAPON_SELECTION_DISABLED_FOR_PED", "h,u32->b", ped, 0) == true then
+        return "the game does not allow weapon changes here"
+    end
+    return nil
+end
+
+-- LMB only: tells the DLL whether this script handles the wheel, and how far it has counted.
+local handles_wheel = false
+local told, told_at, told_own = "", -100.0, false
+local function tell_dll()
+    if not in_lmb then
+        return
+    end
+    local state = (if handles_wheel then "1:" else "0:") .. string.format("%d", notches_seen)
+    local now = vise.time.clock()
+    if state ~= told and (handles_wheel ~= told_own or now - told_at > 0.2) then
+        told, told_at, told_own = state, now, handles_wheel
+        pcall(vise.storage.set, "lmb", state)
+    end
+end
+
+-- True while the game stands still or this script has just missed a moment (pause menu, loading).
+local last_clock, last_timer, still_since = -1.0, -1, 0.0
+local function paused(): boolean
+    local now, timer = vise.time.clock(), call("MISC::GET_GAME_TIMER", "->i32")
+    local gap = last_clock >= 0 and now - last_clock > 0.75
+    if timer ~= last_timer then
+        still_since = now
+    end
+    last_clock, last_timer = now, timer
+    return gap or (type(timer) == "number" and now - still_since > 0.3)
+end
+
+local started, dll_told = false, false
+local in_seat = false
+local started_at = 0.0
+local function main_tick(_dt: number)
+    if not started then
+        started, started_at = true, vise.time.clock()
+        log(string.format("ready (%s, weapons %s, radio in vehicles %s)", VERSION,
+            if opt.weapons then "ON" else "OFF", if opt.radio then "ON" else "OFF"))
+    end
+    if bridge ~= nil then
+        bridge:poll()
+        if bridge:is_dirty() then
+            bridge:sync()
+        end
+    end
+    local steps = wheel_steps()
+    if steps == nil or not hook_ready then
+        if not dll_told and vise.time.clock() - started_at > 20 then
+            dll_told = true
+            log(if steps == nil then "WheelSwitch.dll is not loaded: the wheel is not used" else "WheelSwitch.dll found no game window")
+        end
+        return
+    end
+    if dll_told or last_note == "" then
+        dll_told = false
+        note(if in_lmb then "wheel reader connected (Larp More Better)" else "wheel reader connected")
+    end
+    if paused() then
+        return -- turned in a menu: not meant for weapons or radio
+    end
+    local ped = call("PLAYER::PLAYER_PED_ID", "->h")
+    if type(ped) ~= "string" or not vise.native.handle_valid(ped) then
+        return
+    end
+    local seated = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true
+    in_seat = seated
+    local hand = held(ped)
+    local gun_out = hand ~= UNARMED and hand ~= 0
+    -- In a vehicle the game reports empty hands until the gun is pulled out.
+    local radio = seated and opt.radio and not (gun_out and opt.weapons)
+    if not radio and not opt.weapons then
+        want = nil
+        return -- the wheel is the launcher's
+    end
+    for _, action in ACTIONS do
+        call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+    end
+    follow_weapon(ped)
+    if seated then
+        follow_station(ped)
+    else
+        check_at = nil
+    end
+    if steps == 0 and not in_lmb then
+        return
+    end
+    local why = busy(ped, radio)
+    handles_wheel = why == nil
+    if steps == 0 then
+        return
+    end
+    if opt.reverse then
+        steps = -steps
+    end
+    if why ~= nil then
+        note("wheel ignored: " .. why)
+        return
+    end
+    steps = to_steps(steps, if radio then "radio" else "weapon")
+    if steps == 0 then
+        return
+    elseif radio then
+        change_station(ped, steps)
+    else
+        switch_weapon(ped, steps, seated)
+    end
+end
+vise.on_tick(function(dt: number)
+    in_seat, handles_wheel = false, false
+    main_tick(dt)
+    tell_dll()
+    label_tick(dt, in_seat)
+end)

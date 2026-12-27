@@ -1,0 +1,123 @@
+Mouse Wheel Switch 1.1.1
+========================
+
+The mouse wheel switches your weapons. In a vehicle it changes the radio station,
+and shows the station's icon and name at the top of the screen.
+For GTA VI on VODKA, Vodka Continued, Tequila or Larp More Better (LMB), with VISE.
+Settings are in the VISE menu (F4).
+
+WHAT IT DOES
+- On foot: scroll down = next weapon, scroll up = previous weapon.
+- In a vehicle, gun hidden: the wheel changes the radio station.
+- In a vehicle, gun out: the wheel switches your one-handed guns.
+  Hide the gun and the wheel is back on the radio.
+- The station's icon and name show for about 2 seconds after each change. They
+  come from your running game, so the names are the game's own.
+- Works whether VODKA's own "Scroll wheel switches weapons" is on or off. One
+  notch never switches twice, and VODKA's settings are not changed.
+- In LMB the wheel normally presses D-pad left/right. While this mod handles the
+  wheel, LMB does not get those notches, so nothing happens twice.
+
+The wheel is left alone while you hold Tab (weapon wheel), use the phone or have a
+mouse pointer on screen, and in LMB also while you hold Alt. Weapons are not switched in cutscenes.
+
+SETTINGS (F4 -> Extensions -> Mouse Wheel Switch)
+- Wheel switches weapons             default ON
+- Wheel changes radio in vehicles    default ON   (off: always switches guns)
+- Include empty hands                default OFF
+- Reverse wheel direction            default OFF
+- Show radio station                 default ON
+- Radio station size                 Small, Medium (default), Large, Very large
+- Weapon sensitivity                 High (every notch, default) to Very low (4)
+- Radio sensitivity                  the same, set separately
+Click a size or sensitivity row to move to the next value. Changes apply at once
+and are kept between sessions.
+
+REQUIREMENTS
+- One of these launchers, with VISE (0.9.9 or 0.9.10):
+    VODKA (tested on 0.9.2) or Vodka Continued
+    Tequila (0.7.2: the mod loads there, scrolling is not tested much yet)
+    Larp More Better (made for 0.8.1)
+- GTA VI build 1.0.2.1
+- VODKA: "Native mods" enabled (it is by default)
+- Single player only
+
+INSTALL IN VODKA
+1. Close the game.
+2. Copy the "mods" and "scripts" folders into your VODKA folder
+   (usually %LOCALAPPDATA%\VODKA), so you end up with:
+     VODKA\mods\WheelSwitch.dll
+     VODKA\scripts\wheelswitch.luau
+3. Start the game.
+
+INSTALL IN VODKA CONTINUED OR TEQUILA
+The same, but copy both folders into the folder with vodka-continued.exe or
+tequila.exe in it. Tequila does not come with VISE, so install VISE there first.
+
+INSTALL IN LARP MORE BETTER (LMB)
+1. Close the game. In larp-launcher.exe open Mods and click Install VISE, if you
+   don't have it yet.
+2. Drop this ZIP on the Mods page. It puts the files here:
+     <LMB folder>\mods\WheelSwitch.dll
+     <LMB folder>\bin\scripts\wheelswitch.luau
+3. Start the game from the launcher.
+
+More than one launcher? Install the mod in each. They don't affect each other,
+and each keeps its own settings.
+
+UNINSTALL
+Delete these files from your launcher's folder (in LMB, "scripts" is inside "bin"):
+  mods\WheelSwitch.dll, scripts\wheelswitch.luau,
+  scripts\.data\wheelswitch.json (your settings)
+
+GOOD TO KNOW
+- Throwables and tools are not in the scroll list. Use the weapon wheel for them.
+- If you use vise-mnk, turn its wheel option off. It turns the wheel into gamepad
+  presses, so one notch could do two things.
+- The first time you reach a station its icon can appear a moment after the name,
+  while the game loads it.
+- On a VISE version without picture support you only see the station's name.
+- With Tequila's native engine the station's name is in VISE's own font, because the
+  game's font comes out scrambled there.
+
+TROUBLESHOOTING
+- The wheel does nothing: check that both files are in place and restart the game.
+  vise.log (in the VODKA folder, or in bin in LMB) must have a line
+  "wheelswitch: wheel reader connected".
+- "WheelSwitch.dll is not loaded" in vise.log: the DLL is missing from mods\, or
+  "Native mods" is off in VODKA.
+- No "wheelswitch:" lines at all: VISE is not running the script. The file must be
+  named wheelswitch.luau (turn on file extensions in Explorer).
+- Anything else: post the vise.log lines that start with "wheelswitch:".
+
+HOW IT WORKS (for the curious)
+- VISE scripts cannot see the mouse wheel. WheelSwitch.dll counts the wheel notches
+  of the game's own window and puts the counts in a small memory page inside the
+  game. It sends no input, changes no game code, writes no files and makes no
+  network connections. Under VODKA it blocks nothing.
+- In LMB it also keeps wheel notches from LMB while the script handles the wheel. It
+  reads that from the script's own settings file, and when the wheel turns it checks
+  if Tab or Alt is held. If the script stops answering, LMB gets the wheel back
+  after about a second.
+- wheelswitch.luau reads the counts and uses the game's own functions to switch the
+  weapon or station. While it handles the wheel it mutes the game's next/previous
+  weapon actions.
+- Some antivirus programs may be wary of an unsigned DLL. The full source code is
+  in the "source" folder. Build: source\build.sh (Zig 0.17.1).
+
+SOURCE AND UPDATES
+https://github.com/FIftyFivesDev/MouseWheelSwitch
+
+CHANGES
+1.1.1  Fix: scrambled letters in the station's name with Tequila's native engine.
+       Updating from 1.1.0: only scripts\wheelswitch.luau changed.
+1.1.0  New: works in Larp More Better (LMB) as well as VODKA, from the same ZIP.
+       Fix: scrolling while the game is paused no longer switches a weapon or
+       station afterwards.
+       Updating: close the game and replace both files.
+1.0.0  First release.
+
+This mod contains:
+– No files belonging to Rockstar Games
+– No port or files required for a port
+– No bypassing of anti-piracy protections
