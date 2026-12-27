@@ -43,6 +43,8 @@ REQUIREMENTS
     Tequila (tested on 0.7.2)
     VODKA (tested on 0.9.2) or Vodka Continued
     Larp More Better (made for 0.8.1)
+  New versions are now mainly tested on Tequila. The other launchers are still
+  supported, but get less testing, so please report problems there.
   The phone controls are new in 1.2.0 and so far only tested in Tequila.
 - GTA VI build 1.0.2.1
 - VODKA: "Native mods" enabled (it is by default)
