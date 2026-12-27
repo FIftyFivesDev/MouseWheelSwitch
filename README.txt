@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.2.0
+Mouse Wheel Switch and Phone 1.2.2
 ==================================
 
 The mouse wheel switches your weapons. In a vehicle it changes the radio station,
@@ -82,6 +82,8 @@ GOOD TO KNOW
 - Throwables and tools are not in the scroll list. Use the weapon wheel for them.
 - After you put a gun away in a vehicle, the wheel is back on the radio after about
   1.5 seconds.
+- If you select an app that does not open, the wheel moves up and down for about 2
+  seconds before it moves left and right again.
 - Pages made with phone-kit (such as Leonida Estates) keep their own controls.
 - If you use vise-mnk, turn its wheel option off. It turns the wheel into gamepad
   presses, so one notch could do two things.
@@ -122,6 +124,8 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.2.2  Fix: in an app opened right after taking out the phone, the wheel did not scroll
+       the list. Updating from 1.2.0: only scripts\wheelswitch.luau changed.
 1.2.0  New name: Mouse Wheel Switch and Phone.
        New: the mouse controls the phone while it is out. Wheel = move, left click =
        select, right click = back. Can be turned off.

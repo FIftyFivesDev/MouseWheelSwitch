@@ -6,7 +6,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.2.0"
+local VERSION = "1.2.2"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -668,7 +668,10 @@ local PHONE_SETTLE_S = 0.3 -- a click from before the phone was up is not for it
 local presses: { number } = {}
 local press_ticks, gap_ticks = 0, 0
 local phone_since: number? = nil
-local home_seen = false -- an icon had the focus since the phone came out
+local app_open = false -- an app is on the phone, not the home screen
+local touched = false -- an icon had the focus, or something was selected, since the home screen came up
+local home_known = false -- VISE has seen a home screen in this game
+local select_at = -100.0 -- when something was last selected on the home screen
 local kit_page = false -- a phone-kit web page is on the phone; it has its own controls
 pcall(function()
     vise.events.on("phone_kit.to_host", function(p: any)
@@ -679,7 +682,8 @@ pcall(function()
 end)
 
 local function phone_drop()
-    phone_since, press_ticks, gap_ticks, home_seen = nil, 0, 0, false
+    phone_since, press_ticks, gap_ticks = nil, 0, 0
+    app_open, touched, select_at = false, false, -100
     table.clear(presses)
 end
 -- True when the phone's screen takes the wheel and the clicks.
@@ -691,20 +695,34 @@ local function phone_takes(ped: string): boolean
     return opt.phone and state == PHONE_SCREEN and not kit_page and vise.time.clock() >= scene_until
         and call("MOBILE::_IS_CELL_CAM_ACTIVE_FOR_PED", "h->b", ped) ~= true
 end
--- VISE names the focused icon only while the home screen is in use, so none after there was
--- one means an app is open. Without that function the wheel stays left / right.
-local function in_app(): boolean
+-- Home screen or app? Measured in the game: VISE's selected_app names the focused icon and
+-- finds none 0.5 to 1.5 s after an app opens, until the player is back. But it also finds none
+-- on a home screen where nothing was moved yet, and nothing else tells the two apart, so
+-- there the player's own select press has to.
+local APP_LOAD_S = 2
+local function in_app(now: number): boolean
     local ui: any = (vise :: any).gameui
     local phone: any = if type(ui) == "table" then ui.phone else nil
     if type(phone) ~= "table" or phone.selected_app == nil then
         return false
     end
+    if phone.is_open ~= nil then
+        local ok, home = pcall(phone.is_open)
+        if ok and home == true then
+            home_known = true
+        elseif ok and home_known then -- opened straight in an app, by a message for example
+            touched = false
+            return true
+        end
+    end
     local ok, app, why = pcall(phone.selected_app)
     if ok and type(app) == "table" then
-        home_seen = true
-        return false
+        touched = true
+        return now - select_at < APP_LOAD_S
+    elseif ok and why == "not_found" then
+        return touched
     end
-    return ok and home_seen and why == "not_found"
+    return ok and app_open -- the home screen is just being filled: as before
 end
 local function phone_tick(steps: number)
     local now = vise.time.clock()
@@ -715,7 +733,7 @@ local function phone_tick(steps: number)
     for _, action in PHONE_MUTED do
         call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
     end
-    local app_open = in_app()
+    app_open = in_app(now)
     -- Asked every tick, so that an old click is not found later.
     local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
     if pointer_visible then
@@ -730,12 +748,13 @@ local function phone_tick(steps: number)
             end
         end
         if steps ~= 0 then
-            note(if app_open then "phone: up / down in an app" else "phone: left / right on the home screen")
-        end
-        if app_open then
-            press(if steps > 0 then PHONE_DOWN else PHONE_UP, math.abs(steps))
-        else
-            press(if steps > 0 then PHONE_RIGHT else PHONE_LEFT, math.abs(steps))
+            local inside = app_open
+            note(if inside then "phone: up / down in an app" else "phone: left / right on the home screen")
+            if inside then
+                press(if steps > 0 then PHONE_DOWN else PHONE_UP, math.abs(steps))
+            else
+                press(if steps > 0 then PHONE_RIGHT else PHONE_LEFT, math.abs(steps))
+            end
         end
         if left then
             note("phone: select")
@@ -744,6 +763,10 @@ local function phone_tick(steps: number)
         if right then
             note("phone: back")
             press(PHONE_BACK, 1)
+            select_at = -100
+        end
+        if not app_open and (left or call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_SELECT) == true) then
+            touched, select_at = true, now
         end
     end
     if gap_ticks > 0 then
