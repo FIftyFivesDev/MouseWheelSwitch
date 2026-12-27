@@ -1,8 +1,9 @@
-Mouse Wheel Switch 1.1.1
-========================
+Mouse Wheel Switch and Phone 1.2.0
+==================================
 
 The mouse wheel switches your weapons. In a vehicle it changes the radio station,
-and shows the station's icon and name at the top of the screen.
+and shows the station's icon and name at the top of the screen. With the phone out,
+the mouse controls the phone. (Called Mouse Wheel Switch before 1.2.0.)
 For GTA VI on VODKA, Vodka Continued, Tequila or Larp More Better (LMB), with VISE.
 Settings are in the VISE menu (F4).
 
@@ -11,6 +12,9 @@ WHAT IT DOES
 - In a vehicle, gun hidden: the wheel changes the radio station.
 - In a vehicle, gun out: the wheel switches your one-handed guns.
   Hide the gun and the wheel is back on the radio.
+- With the phone out: the wheel moves left and right on the home screen, and up and
+  down inside apps. Left click selects, right click goes back. Calls and the phone's
+  camera are left alone.
 - The station's icon and name show for about 2 seconds after each change. They
   come from your running game, so the names are the game's own.
 - Works whether VODKA's own "Scroll wheel switches weapons" is on or off. One
@@ -18,12 +22,13 @@ WHAT IT DOES
 - In LMB the wheel normally presses D-pad left/right. While this mod handles the
   wheel, LMB does not get those notches, so nothing happens twice.
 
-The wheel is left alone while you hold Tab (weapon wheel), use the phone or have a
+The wheel is left alone while you hold Tab (weapon wheel), are in a call or have a
 mouse pointer on screen, and in LMB also while you hold Alt. Weapons are not switched in cutscenes.
 
-SETTINGS (F4 -> Extensions -> Mouse Wheel Switch)
+SETTINGS (F4 -> Extensions -> Mouse Wheel Switch and Phone)
 - Wheel switches weapons             default ON
 - Wheel changes radio in vehicles    default ON   (off: always switches guns)
+- Wheel and mouse control the phone  default ON
 - Include empty hands                default OFF
 - Reverse wheel direction            default OFF
 - Show radio station                 default ON
@@ -35,9 +40,10 @@ and are kept between sessions.
 
 REQUIREMENTS
 - One of these launchers, with VISE (0.9.9 or 0.9.10):
+    Tequila (tested on 0.7.2)
     VODKA (tested on 0.9.2) or Vodka Continued
-    Tequila (0.7.2: the mod loads there, scrolling is not tested much yet)
     Larp More Better (made for 0.8.1)
+  The phone controls are new in 1.2.0 and so far only tested in Tequila.
 - GTA VI build 1.0.2.1
 - VODKA: "Native mods" enabled (it is by default)
 - Single player only
@@ -72,6 +78,9 @@ Delete these files from your launcher's folder (in LMB, "scripts" is inside "bin
 
 GOOD TO KNOW
 - Throwables and tools are not in the scroll list. Use the weapon wheel for them.
+- After you put a gun away in a vehicle, the wheel is back on the radio after about
+  1.5 seconds.
+- Pages made with phone-kit (such as Leonida Estates) keep their own controls.
 - If you use vise-mnk, turn its wheel option off. It turns the wheel into gamepad
   presses, so one notch could do two things.
 - The first time you reach a station its icon can appear a moment after the name,
@@ -93,7 +102,8 @@ TROUBLESHOOTING
 HOW IT WORKS (for the curious)
 - VISE scripts cannot see the mouse wheel. WheelSwitch.dll counts the wheel notches
   of the game's own window and puts the counts in a small memory page inside the
-  game. It sends no input, changes no game code, writes no files and makes no
+  game, and notes whether a mouse pointer is showing, so that clicks in a menu do not
+  reach the phone. It sends no input, changes no game code, writes no files and makes no
   network connections. Under VODKA it blocks nothing.
 - In LMB it also keeps wheel notches from LMB while the script handles the wheel. It
   reads that from the script's own settings file, and when the wheel turns it checks
@@ -101,7 +111,8 @@ HOW IT WORKS (for the curious)
   after about a second.
 - wheelswitch.luau reads the counts and uses the game's own functions to switch the
   weapon or station. While it handles the wheel it mutes the game's next/previous
-  weapon actions.
+  weapon actions. With the phone out it presses the phone's own left, right, up, down,
+  select and back actions, and mutes shooting and aiming.
 - Some antivirus programs may be wary of an unsigned DLL. The full source code is
   in the "source" folder. Build: source\build.sh (Zig 0.17.1).
 
@@ -109,6 +120,12 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.2.0  New name: Mouse Wheel Switch and Phone.
+       New: the mouse controls the phone while it is out. Wheel = move, left click =
+       select, right click = back. Can be turned off.
+       Fix: the wheel no longer switches weapons while the phone is out.
+       Fix: switching guns quickly in a vehicle no longer changes the radio station.
+       Updating: close the game and replace both files. Your settings are kept.
 1.1.1  Fix: scrambled letters in the station's name with Tequila's native engine.
        Updating from 1.1.0: only scripts\wheelswitch.luau changed.
 1.1.0  New: works in Larp More Better (LMB) as well as VODKA, from the same ZIP.

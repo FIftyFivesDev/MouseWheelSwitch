@@ -1,6 +1,6 @@
 // WheelSwitch.dll - counts mouse wheel notches for wheelswitch.luau.
 // VISE scripts cannot see the mouse wheel but can read memory, so this DLL keeps
-// two counters in one page at a fixed address. It only looks at the wheel messages
+// its counters in one page at a fixed address. It only looks at the wheel messages
 // of the game's own window. Under VODKA nothing is blocked, changed, sent or patched,
 // so VODKA's own mouse handling and settings work as before.
 //
@@ -12,14 +12,15 @@
 //
 // Page: 0 "WHEELSW1", 8 notches up, 12 notches down, 16 notches ignored because the
 // mouse pointer was visible (a menu), 20 message hook active (1/0), 24 running in LMB (1/0),
-// 28 test only: 1 = Tab held, 2 = Alt held.
+// 28 test only: 1 = Tab held, 2 = Alt held, 32 mouse pointer: 1 hidden, 2 visible (a click is
+// then for a menu, not for the phone).
 #include <windows.h>
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 #define SHARED_ADDR ((LPVOID)(ULONG_PTR)0x57534D000000ULL)
-typedef struct { char tag[8]; volatile LONG up, down, ignored, hooked, lmb, test_keys; } Shared;
+typedef struct { char tag[8]; volatile LONG up, down, ignored, hooked, lmb, test_keys, pointer; } Shared;
 static Shared *g_page;
 static volatile LONG g_own;      // LMB: the script handles the wheel
 static volatile LONG g_waiting;  // LMB: notches the script has not seen yet since ...
@@ -133,6 +134,7 @@ static DWORD WINAPI worker(LPVOID unused) {
     HHOOK hook = NULL; DWORD hooked_thread = 0; HWND wnd = NULL;
     for (;;) {
         if (g_page->lmb) read_script_state();
+        InterlockedExchange(&g_page->pointer, !g_test && pointer_visible() ? 2 : 1);
         if (GetTickCount() - looked >= (g_test ? 100u : 1000u) && (looked = GetTickCount(), !wnd || !IsWindow(wnd))) { // start, or the game made a new window
             Found f = {NULL, 0};
             EnumWindows(pick_window, (LPARAM)&f);
@@ -146,7 +148,7 @@ static DWORD WINAPI worker(LPVOID unused) {
                 InterlockedExchange(&g_page->hooked, hook != NULL);
             }
         }
-        Sleep(g_test || g_page->lmb ? 100 : 1000);
+        Sleep(100);
     }
 }
 

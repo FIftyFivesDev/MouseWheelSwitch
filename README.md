@@ -1,8 +1,8 @@
-# Mouse Wheel Switch
+# Mouse Wheel Switch and Phone
 
-The mouse wheel switches your weapons in GTA VI. In a vehicle it changes the radio station, with the station's icon and name on screen. A script mod for VISE, for VODKA, Vodka Continued, Tequila and Larp More Better (LMB). Single player only.
+The mouse wheel switches your weapons in GTA VI. In a vehicle it changes the radio station, with the station's icon and name on screen. With the phone out, the wheel moves through icons and lists, left click selects and right click goes back. A script mod for VISE, for VODKA, Vodka Continued, Tequila and Larp More Better (LMB). Single player only.
 
-**Version 1.1.1.** Settings, requirements, troubleshooting and the changelog are in [README.txt](README.txt).
+**Version 1.2.0.** Settings, requirements, troubleshooting and the changelog are in [README.txt](README.txt).
 
 ## Install
 
@@ -15,7 +15,7 @@ The mouse wheel switches your weapons in GTA VI. In a vehicle it changes the rad
 | Path | What it is |
 | --- | --- |
 | `scripts/wheelswitch.luau` | The mod |
-| `mods/WheelSwitch.dll` | Counts the wheel notches, because VISE scripts cannot see the wheel |
+| `mods/WheelSwitch.dll` | Counts the wheel notches, because VISE scripts cannot see the wheel, and notes if a mouse pointer is showing |
 | `source/wheelswitch.c` | Source code of that DLL |
 | `source/build.sh` | How to build the DLL |
 

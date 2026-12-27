@@ -1,11 +1,12 @@
 --!strict
 -- WheelSwitch: mouse wheel switches weapons, or radio stations in a vehicle while no gun is out.
+-- With the phone out: wheel = left / right (up / down inside an app), left click = select, right click = back.
 -- Needs WheelSwitch.dll (VODKA\mods), which counts the wheel notches. It does not
 -- depend on VODKA's own "Scroll wheel switches weapons" and does not change it:
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.1.1"
+local VERSION = "1.2.0"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -132,6 +133,7 @@ local opt: { [string]: boolean } = {
     unarmed = stored("unarmed", false),
     reverse = stored("reverse", false),
     station = stored("station", true),
+    phone = stored("phone", true),
 }
 -- Sensitivity = wheel notches needed for one step.
 local LEVELS = { "High (every notch)", "Medium (2 notches)", "Low (3 notches)", "Very low (4 notches)" }
@@ -156,7 +158,7 @@ local bridge: any = nil
 local okmenu, MenuBridge = pcall(require, "menu_bridge")
 if okmenu and type(MenuBridge) == "table" then
     bridge = (MenuBridge :: any).new()
-    local page = bridge:add_menu("wheelswitch", "Mouse Wheel Switch", "Mouse wheel: weapons, and radio in vehicles.")
+    local page = bridge:add_menu("wheelswitch", "Mouse Wheel Switch and Phone", "Mouse wheel: weapons, radio in vehicles, and the phone.")
     local function toggle(key: string, title: string, text: string)
         page:add_toggle(key, title, text, opt[key], function(value: boolean)
             opt[key] = value
@@ -166,6 +168,7 @@ if okmenu and type(MenuBridge) == "table" then
     end
     toggle("weapons", "Wheel switches weapons", "Scroll down = next weapon, up = previous. Off leaves the wheel to VODKA or LMB. Default: On.")
     toggle("radio", "Wheel changes radio in vehicles", "On: in a vehicle the wheel changes the radio station while your gun is hidden, and switches guns while a gun is out. Off: it always switches guns. Default: On.")
+    toggle("phone", "Wheel and mouse control the phone", "With the phone out: the wheel moves left and right, and up and down inside apps. Left click selects, right click goes back. Not in calls or the phone's camera. Default: On.")
     toggle("unarmed", "Include empty hands", "Putting the weapon away is one of the steps. Default: Off.")
     toggle("reverse", "Reverse wheel direction", "Scroll up = next, down = previous. Default: Off.")
     toggle("station", "Show radio station", "Shows the station's icon and name at the top of the screen when the wheel changes the station. Default: On.")
@@ -227,14 +230,15 @@ pcall(function()
 end)
 
 local seen_up, seen_down, seen_ignored = -1, -1, 0
+local pointer_visible = false
 local hook_ready = false
 local in_lmb, notches_seen = false, 0
 -- Notches since the last tick (down positive), or nil without the DLL.
 local function wheel_steps(): number?
     local ok, page = pcall(function(): buffer?
-        return vise.memory.read(PAGE_ADDR, 28)
+        return vise.memory.read(PAGE_ADDR, 40)
     end)
-    if not ok or page == nil or buffer.len(page) < 28 or buffer.readstring(page, 0, 8) ~= "WHEELSW1" then
+    if not ok or page == nil or buffer.len(page) < 40 or buffer.readstring(page, 0, 8) ~= "WHEELSW1" then
         return nil
     end
     hook_ready, in_lmb = buffer.readu32(page, 20) == 1, buffer.readu32(page, 24) == 1
@@ -243,6 +247,7 @@ local function wheel_steps(): number?
     if seen_up >= 0 and ignored ~= seen_ignored then
         note("wheel ignored: mouse pointer visible")
     end
+    pointer_visible = buffer.readu32(page, 32) == 2 -- a DLL older than 1.2.0 leaves it 0
     seen_up, seen_down, seen_ignored = up, down, ignored
     notches_seen = up + down + ignored
     return steps
@@ -266,6 +271,9 @@ end
 -- ---------------------------------------------------------------- weapons
 local want: number? = nil -- weapon asked for and not in hand yet
 local want_from, want_at, want_forced = 0, 0.0, false
+-- In a vehicle the hands are reported empty while one gun goes away and the next comes out.
+local GUN_HOLD_S = 1.5
+local gun_last, gun_at = 0, -100.0 -- the gun last seen out in a vehicle
 
 local function held(ped: string): number
     local b = buffer.create(8)
@@ -296,6 +304,9 @@ local function switch_weapon(ped: string, steps: number, seated: boolean)
     end
     local current = held(ped)
     local from = want or current -- fast scrolling counts on from the weapon being drawn
+    if want == nil and (current == UNARMED or current == 0) and vise.time.clock() - gun_at < GUN_HOLD_S then
+        from = gun_last
+    end
     if #list == 0 or (#list == 1 and list[1] == from) then
         note("no other weapon to switch to")
         return
@@ -305,6 +316,11 @@ local function switch_weapon(ped: string, steps: number, seated: boolean)
         return
     end
     want, want_from, want_at, want_forced = target, current, vise.time.clock(), false
+    if target == UNARMED then
+        gun_at = -100
+    elseif seated then
+        gun_last, gun_at = target, want_at
+    end
     equip(ped, target, false)
     note(string.format("weapon 0x%08X -> 0x%08X (%d to choose from)", from, target, #list))
 end
@@ -615,6 +631,13 @@ local function follow_station(ped: string)
 end
 
 -- ---------------------------------------------------------------- main
+-- The phone's own state (-1 = away). _IS_PED_MOBILE_PHONE_ACTIVE turns false again while
+-- the home screen is still open, so it cannot be used for this.
+local PHONE_AWAY, PHONE_SCREEN = -1, 9 -- 9 = home screen and apps; calls have their own states
+local function phone_state(ped: string): number
+    local state = call("MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", "h->i32", ped)
+    return if type(state) == "number" then state else PHONE_AWAY
+end
 local function busy(ped: string, radio: boolean): string?
     if vise.time.clock() < scene_until then
         return "scene"
@@ -622,7 +645,7 @@ local function busy(ped: string, radio: boolean): string?
         return "dead"
     elseif vise.input.is_down("TAB") or call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, OPEN_WHEEL) == true then
         return "weapon wheel open"
-    elseif call("MOBILE::_IS_PED_MOBILE_PHONE_ACTIVE", "h->b", ped) == true then
+    elseif phone_state(ped) ~= PHONE_AWAY then
         return "phone"
     elseif radio then
         return nil
@@ -632,6 +655,107 @@ local function busy(ped: string, radio: boolean): string?
         return "the game does not allow weapon changes here"
     end
     return nil
+end
+
+-- The phone reads these; the arrow keys, Enter and Backspace arrive as the same ones.
+local PHONE_LEFT, PHONE_RIGHT = vise.joaat("INPUT_GAME_MENU_LEFT"), vise.joaat("INPUT_GAME_MENU_RIGHT")
+local PHONE_UP, PHONE_DOWN = vise.joaat("INPUT_GAME_MENU_UP"), vise.joaat("INPUT_GAME_MENU_DOWN")
+local PHONE_SELECT, PHONE_BACK = vise.joaat("INPUT_GAME_MENU_ACCEPT"), vise.joaat("INPUT_GAME_MENU_CANCEL")
+-- What the mouse buttons would do besides.
+local PHONE_MUTED = { vise.joaat("INPUT_ATTACK"), vise.joaat("INPUT_AIM"), vise.joaat("INPUT_INTERACT_LOCKON"), vise.joaat("INPUT_VEH_AIM"), vise.joaat("INPUT_VEH_ATTACK") }
+local PRESS_TICKS, GAP_TICKS = 2, 2 -- the game must see each press start and end
+local PHONE_SETTLE_S = 0.3 -- a click from before the phone was up is not for it
+local presses: { number } = {}
+local press_ticks, gap_ticks = 0, 0
+local phone_since: number? = nil
+local home_seen = false -- an icon had the focus since the phone came out
+local kit_page = false -- a phone-kit web page is on the phone; it has its own controls
+pcall(function()
+    vise.events.on("phone_kit.to_host", function(p: any)
+        if type(p) == "table" and (p.t == "open" or p.t == "close") then
+            kit_page = p.t == "open"
+        end
+    end)
+end)
+
+local function phone_drop()
+    phone_since, press_ticks, gap_ticks, home_seen = nil, 0, 0, false
+    table.clear(presses)
+end
+-- True when the phone's screen takes the wheel and the clicks.
+local function phone_takes(ped: string): boolean
+    local state = phone_state(ped)
+    if state == PHONE_AWAY then
+        kit_page = false
+    end
+    return opt.phone and state == PHONE_SCREEN and not kit_page and vise.time.clock() >= scene_until
+        and call("MOBILE::_IS_CELL_CAM_ACTIVE_FOR_PED", "h->b", ped) ~= true
+end
+-- VISE names the focused icon only while the home screen is in use, so none after there was
+-- one means an app is open. Without that function the wheel stays left / right.
+local function in_app(): boolean
+    local ui: any = (vise :: any).gameui
+    local phone: any = if type(ui) == "table" then ui.phone else nil
+    if type(phone) ~= "table" or phone.selected_app == nil then
+        return false
+    end
+    local ok, app, why = pcall(phone.selected_app)
+    if ok and type(app) == "table" then
+        home_seen = true
+        return false
+    end
+    return ok and home_seen and why == "not_found"
+end
+local function phone_tick(steps: number)
+    local now = vise.time.clock()
+    if phone_since == nil then
+        phone_since = now
+        note("phone: wheel and mouse control it")
+    end
+    for _, action in PHONE_MUTED do
+        call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+    end
+    local app_open = in_app()
+    -- Asked every tick, so that an old click is not found later.
+    local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
+    if pointer_visible then
+        left, right = false, false
+    end
+    if now - (phone_since :: number) >= PHONE_SETTLE_S then
+        local function press(action: number, times: number)
+            for _ = 1, times do
+                if #presses < 4 then
+                    table.insert(presses, action)
+                end
+            end
+        end
+        if steps ~= 0 then
+            note(if app_open then "phone: up / down in an app" else "phone: left / right on the home screen")
+        end
+        if app_open then
+            press(if steps > 0 then PHONE_DOWN else PHONE_UP, math.abs(steps))
+        else
+            press(if steps > 0 then PHONE_RIGHT else PHONE_LEFT, math.abs(steps))
+        end
+        if left then
+            note("phone: select")
+            press(PHONE_SELECT, 1)
+        end
+        if right then
+            note("phone: back")
+            press(PHONE_BACK, 1)
+        end
+    end
+    if gap_ticks > 0 then
+        gap_ticks -= 1
+    elseif #presses > 0 then
+        call("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, presses[1], 1)
+        press_ticks += 1
+        if press_ticks >= PRESS_TICKS then
+            table.remove(presses, 1)
+            press_ticks, gap_ticks = 0, GAP_TICKS
+        end
+    end
 end
 
 -- LMB only: tells the DLL whether this script handles the wheel, and how far it has counted.
@@ -667,8 +791,8 @@ local started_at = 0.0
 local function main_tick(_dt: number)
     if not started then
         started, started_at = true, vise.time.clock()
-        log(string.format("ready (%s, weapons %s, radio in vehicles %s)", VERSION,
-            if opt.weapons then "ON" else "OFF", if opt.radio then "ON" else "OFF"))
+        log(string.format("ready (%s, weapons %s, radio in vehicles %s, phone %s)", VERSION,
+            if opt.weapons then "ON" else "OFF", if opt.radio then "ON" else "OFF", if opt.phone then "ON" else "OFF"))
     end
     if bridge ~= nil then
         bridge:poll()
@@ -697,10 +821,25 @@ local function main_tick(_dt: number)
     end
     local seated = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true
     in_seat = seated
+    if phone_takes(ped) then
+        handles_wheel, want = true, nil
+        for _, action in ACTIONS do
+            call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+        end
+        phone_tick(if opt.reverse then -steps else steps)
+        return
+    end
+    phone_drop()
     local hand = held(ped)
     local gun_out = hand ~= UNARMED and hand ~= 0
     -- In a vehicle the game reports empty hands until the gun is pulled out.
-    local radio = seated and opt.radio and not (gun_out and opt.weapons)
+    if not seated then
+        gun_at = -100
+    elseif gun_out and want ~= UNARMED then
+        gun_last, gun_at = hand, vise.time.clock()
+    end
+    local switching = seated and ((want ~= nil and want ~= UNARMED) or vise.time.clock() - gun_at < GUN_HOLD_S)
+    local radio = seated and opt.radio and not ((gun_out or switching) and opt.weapons)
     if not radio and not opt.weapons then
         want = nil
         return -- the wheel is the launcher's
