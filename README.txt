@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.2.2
+Mouse Wheel Switch and Phone 1.2.6
 ==================================
 
 The mouse wheel switches your weapons. In a vehicle it changes the radio station,
@@ -15,6 +15,8 @@ WHAT IT DOES
 - With the phone out: the wheel moves left and right on the home screen, and up and
   down inside apps. Left click selects, right click goes back. Calls and the phone's
   camera are left alone.
+- If added apps give your home screen more than one page, scroll past the last icon
+  for the next page, and up past the first icon for the page before.
 - The station's icon and name show for about 2 seconds after each change. They
   come from your running game, so the names are the game's own.
 - Works whether VODKA's own "Scroll wheel switches weapons" is on or off. One
@@ -40,7 +42,7 @@ and are kept between sessions.
 
 REQUIREMENTS
 - One of these launchers, with VISE (0.9.9 or 0.9.10):
-    Tequila (tested on 0.7.2)
+    Tequila (tested on 0.8.1)
     VODKA (tested on 0.9.2) or Vodka Continued
     Larp More Better (made for 0.8.1)
   New versions are now mainly tested on Tequila. The other launchers are still
@@ -82,6 +84,12 @@ GOOD TO KNOW
 - Throwables and tools are not in the scroll list. Use the weapon wheel for them.
 - After you put a gun away in a vehicle, the wheel is back on the radio after about
   1.5 seconds.
+- After a fast spin the phone catches up one step at a time, up to 8 notches. A left
+  click waits for that. A right click or scrolling the other way cancels the rest.
+- Turning a page of the home screen can take up to about a second.
+- Added apps do nothing? If you take the phone out again within about 1.5 seconds,
+  VISE can lose track of the home screen. Put the phone away, wait 3 seconds and take
+  it out again.
 - If you select an app that does not open, the wheel moves up and down for about 2
   seconds before it moves left and right again.
 - Pages made with phone-kit (such as Leonida Estates) keep their own controls.
@@ -107,8 +115,13 @@ HOW IT WORKS (for the curious)
 - VISE scripts cannot see the mouse wheel. WheelSwitch.dll counts the wheel notches
   of the game's own window and puts the counts in a small memory page inside the
   game, and notes whether a mouse pointer is showing, so that clicks in a menu do not
-  reach the phone. It sends no input, changes no game code, writes no files and makes no
-  network connections. Under VODKA it blocks nothing.
+  reach the phone. It changes no game code, writes no files and makes no network
+  connections. Under VODKA it blocks nothing.
+- Key presses: the DLL presses the Down or Up arrow key once to turn a page of the
+  phone's home screen, because VISE turns pages only on the real keys. It does this
+  only when you scroll past the last or first icon, with the game in front and no
+  mouse pointer showing. It sends no other input. The script asks for it through its
+  own settings file, which the DLL reads.
 - In LMB it also keeps wheel notches from LMB while the script handles the wheel. It
   reads that from the script's own settings file, and when the wheel turns it checks
   if Tab or Alt is held. If the script stops answering, LMB gets the wheel back
@@ -124,6 +137,15 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.2.6  New: scrolling past the last or first icon turns the page of the phone's home
+       screen, so apps on the second page can be reached with the wheel.
+       Fix: fast scrolling on the phone no longer loses notches.
+       Fix: in some added apps the wheel stopped scrolling after about 2 seconds.
+       Fix: when a message opens the phone straight in the chats, the wheel scrolls
+       there and no longer switches weapons.
+       Fix: the wheel went the wrong way after taking the phone out again quickly.
+       Updating from any older version: close the game and replace both files. Your
+       settings are kept.
 1.2.2  Fix: in an app opened right after taking out the phone, the wheel did not scroll
        the list. Updating from 1.2.0: only scripts\wheelswitch.luau changed.
 1.2.0  New name: Mouse Wheel Switch and Phone.

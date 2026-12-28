@@ -1,8 +1,13 @@
 // WheelSwitch.dll - counts mouse wheel notches for wheelswitch.luau.
 // VISE scripts cannot see the mouse wheel but can read memory, so this DLL keeps
 // its counters in one page at a fixed address. It only looks at the wheel messages
-// of the game's own window. Under VODKA nothing is blocked, changed, sent or patched,
-// so VODKA's own mouse handling and settings work as before.
+// of the game's own window. Under VODKA nothing is blocked, changed or patched, so
+// VODKA's own mouse handling and settings work as before.
+//
+// The one thing it sends: VISE turns the pages of the phone's home screen on the real
+// Down and Up keys only. When the wheel goes past the last or first icon, the script writes
+// "turn":"<count>:<d or u>" to its settings file, and this DLL presses that key once, if
+// the game is in front and no mouse pointer is showing.
 //
 // Larp More Better (larp.exe) turns every notch into a D-pad press and has no setting
 // for that, so one notch would do two things. There, and only while the script says it
@@ -13,14 +18,14 @@
 // Page: 0 "WHEELSW1", 8 notches up, 12 notches down, 16 notches ignored because the
 // mouse pointer was visible (a menu), 20 message hook active (1/0), 24 running in LMB (1/0),
 // 28 test only: 1 = Tab held, 2 = Alt held, 32 mouse pointer: 1 hidden, 2 visible (a click is
-// then for a menu, not for the phone).
+// then for a menu, not for the phone), 36 can turn pages (1), 40 page keys pressed, 44 the last one.
 #include <windows.h>
 #include <string.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 #define SHARED_ADDR ((LPVOID)(ULONG_PTR)0x57534D000000ULL)
-typedef struct { char tag[8]; volatile LONG up, down, ignored, hooked, lmb, test_keys, pointer; } Shared;
+typedef struct { char tag[8]; volatile LONG up, down, ignored, hooked, lmb, test_keys, pointer, can_turn, turns, turn_key; } Shared;
 static Shared *g_page;
 static volatile LONG g_own;      // LMB: the script handles the wheel
 static volatile LONG g_waiting;  // LMB: notches the script has not seen yet since ...
@@ -78,6 +83,62 @@ static void read_script_state(void) {
     else InterlockedExchange(&g_since, (LONG)GetTickCount()); // it is answering, just not done
 }
 
+// The script's settings file is beside vise_core.dll, in every launcher.
+static BOOL turn_file(wchar_t *path) {
+    if (g_test) { wcscpy(path, g_state); return TRUE; }
+    HMODULE vise = GetModuleHandleW(L"vise_core.dll");
+    DWORD len = vise ? GetModuleFileNameW(vise, path, MAX_PATH) : 0;
+    wchar_t *name = len && len < MAX_PATH ? wcsrchr(path, L'\\') : NULL;
+    if (!name) return FALSE;
+    wcscpy(name + 1, L"scripts\\.data\\wheelswitch.json");
+    return TRUE;
+}
+static void press_key(WORD vk) {
+    InterlockedExchange(&g_page->turn_key, vk);
+    InterlockedIncrement(&g_page->turns);
+    if (g_test) return;
+    INPUT in; ZeroMemory(&in, sizeof in);
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    in.ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+    if (SendInput(1, &in, sizeof in) != 1) return;
+    Sleep(90); // VISE looks once a frame
+    in.ki.dwFlags |= KEYEVENTF_KEYUP;
+    SendInput(1, &in, sizeof in);
+}
+// A request is a new count. The one found first is from an earlier session.
+static void read_turn(void) {
+    static wchar_t path[MAX_PATH + 48];
+    static FILETIME last;
+    static unsigned long done;
+    static BOOL based;
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    if (!path[0] && !turn_file(path)) { path[0] = 0; return; }
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &a)) { based = TRUE; return; }
+    if (CompareFileTime(&a.ftLastWriteTime, &last) == 0) return;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    static char text[65537]; DWORD n = 0;
+    BOOL ok = ReadFile(f, text, sizeof text - 1, &n, NULL);
+    CloseHandle(f);
+    if (!ok) return;
+    text[n] = 0;
+    last = a.ftLastWriteTime;
+    char *p = strstr(text, "\"turn\"");
+    if (!p) { based = based || strchr(text, '}') != NULL; return; }
+    p += 6;
+    while (*p == ' ' || *p == ':' || *p == '\t') p++;
+    if (*p != '"') return;
+    char *end; unsigned long count = strtoul(p + 1, &end, 10);
+    if (end == p + 1 || end[0] != ':' || (end[1] != 'd' && end[1] != 'u') || end[2] != '"') return;
+    BOOL fresh = based && count != done;
+    based = TRUE;
+    done = count;
+    WORD vk = end[1] == 'd' ? VK_DOWN : VK_UP;
+    if (fresh && (g_test || (game_focused() && !pointer_visible() && !(GetAsyncKeyState(vk) & 0x8000)))) press_key(vk);
+}
+
 // Runs on the window's own thread, for messages it takes from its queue.
 static LRESULT CALLBACK on_message(int code, WPARAM removed, LPARAM lp) {
     static int rest; // part of a notch, for free-spinning wheels
@@ -129,11 +190,13 @@ static DWORD WINAPI worker(LPVOID unused) {
     if (len && len < MAX_PATH) name = wcsrchr(g_state, L'\\');
     if (name && _wcsnicmp(name + 1, L"larp", 4) == 0) g_page->lmb = 1;
     if (name) wcscpy(name + 1, L"scripts\\.data\\wheelswitch.json"); // beside the game program in both
+    g_page->can_turn = 1;
     memcpy(g_page->tag, "WHEELSW1", 8);
     DWORD looked = GetTickCount() - 10000;
     HHOOK hook = NULL; DWORD hooked_thread = 0; HWND wnd = NULL;
     for (;;) {
         if (g_page->lmb) read_script_state();
+        read_turn();
         InterlockedExchange(&g_page->pointer, !g_test && pointer_visible() ? 2 : 1);
         if (GetTickCount() - looked >= (g_test ? 100u : 1000u) && (looked = GetTickCount(), !wnd || !IsWindow(wnd))) { // start, or the game made a new window
             Found f = {NULL, 0};

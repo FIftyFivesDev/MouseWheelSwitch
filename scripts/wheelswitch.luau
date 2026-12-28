@@ -6,7 +6,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.2.2"
+local VERSION = "1.2.6"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -233,6 +233,7 @@ local seen_up, seen_down, seen_ignored = -1, -1, 0
 local pointer_visible = false
 local hook_ready = false
 local in_lmb, notches_seen = false, 0
+local can_turn = false -- the DLL can press the page keys (1.2.5)
 -- Notches since the last tick (down positive), or nil without the DLL.
 local function wheel_steps(): number?
     local ok, page = pcall(function(): buffer?
@@ -248,6 +249,7 @@ local function wheel_steps(): number?
         note("wheel ignored: mouse pointer visible")
     end
     pointer_visible = buffer.readu32(page, 32) == 2 -- a DLL older than 1.2.0 leaves it 0
+    can_turn = buffer.readu32(page, 36) == 1
     seen_up, seen_down, seen_ignored = up, down, ignored
     notches_seen = up + down + ignored
     return steps
@@ -634,9 +636,28 @@ end
 -- The phone's own state (-1 = away). _IS_PED_MOBILE_PHONE_ACTIVE turns false again while
 -- the home screen is still open, so it cannot be used for this.
 local PHONE_AWAY, PHONE_SCREEN = -1, 9 -- 9 = home screen and apps; calls have their own states
+local PHONE_COMING = -2 -- ours: the phone is in use, but the game gives no state (yet)
+local COMING_S = 0.4
+local task_since: number? = nil
+local task_had_state = false
+-- Taken out for a message, the phone opens straight in the chats, and its state stays -1 all the
+-- time (seen live: the wheel changed guns there). Only the ped's phone task tells of it. The task
+-- also runs on for a moment after the state is over; that is the phone being put away.
 local function phone_state(ped: string): number
     local state = call("MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", "h->i32", ped)
-    return if type(state) == "number" then state else PHONE_AWAY
+    if type(state) == "number" and state ~= PHONE_AWAY then
+        task_had_state = true
+        return state
+    elseif call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", ped, false) ~= true then
+        task_since, task_had_state = nil, false
+        return PHONE_AWAY
+    elseif task_had_state then
+        return PHONE_AWAY
+    end
+    local now = vise.time.clock()
+    local since = task_since or now
+    task_since = since
+    return if now - since >= COMING_S then PHONE_SCREEN else PHONE_COMING
 end
 local function busy(ped: string, radio: boolean): string?
     if vise.time.clock() < scene_until then
@@ -672,6 +693,23 @@ local app_open = false -- an app is on the phone, not the home screen
 local touched = false -- an icon had the focus, or something was selected, since the home screen came up
 local home_known = false -- VISE has seen a home screen in this game
 local select_at = -100.0 -- when something was last selected on the home screen
+local held_app: number? = nil -- an open add-on app whose home icon still counts as focused
+local depth = 0 -- how far the clicks have gone in from the home screen: an app, a page in it
+local fill_seen: number? = nil -- VISE's count of home screens filled
+local filled_at, away_since = -100.0, -50.0 -- the last one, and when the phone was last put away
+local phone_was_out = false
+-- Apps past the first 16 are on further pages of the home screen. VISE turns them on the real
+-- Down key in the bottom row and Up in the top row, not on the game's inputs, so the DLL presses it.
+type Turn = { from: number, forward: boolean, till: number }
+local turning: Turn? = nil
+local TURN_S = 2.0
+-- Notches wait here, down positive, until the phone has taken the ones before.
+local OWED_MAX = 8
+local owed = 0
+local click_waits = false -- a left click made while notches were still owed
+type Expect = { from: number?, to: number, since: number? }
+local expect: Expect? = nil -- where the last press should put the focus
+local ARRIVE_S = 0.15
 local kit_page = false -- a phone-kit web page is on the phone; it has its own controls
 pcall(function()
     vise.events.on("phone_kit.to_host", function(p: any)
@@ -683,8 +721,31 @@ end)
 
 local function phone_drop()
     phone_since, press_ticks, gap_ticks = nil, 0, 0
-    app_open, touched, select_at = false, false, -100
+    app_open, touched, select_at, held_app, depth = false, false, -100, nil, 0
+    turning, owed, click_waits, expect = nil, 0, false, nil
     table.clear(presses)
+end
+-- Every tick: was a home screen filled since the phone was last put away?
+local function watch_home(ped: string)
+    local now = vise.time.clock()
+    local is_out = phone_state(ped) ~= PHONE_AWAY
+    if phone_was_out and not is_out then
+        away_since = now
+    end
+    phone_was_out = is_out
+    local ui: any = (vise :: any).gameui
+    local phone: any = if type(ui) == "table" then ui.phone else nil
+    if type(phone) ~= "table" or phone.screen_state == nil then
+        return
+    end
+    local ok, s = pcall(phone.screen_state)
+    local fills = if ok and type(s) == "table" then s.home_fill_generation else nil
+    if type(fills) == "number" and fills ~= fill_seen then
+        if fill_seen ~= nil then
+            filled_at = now
+        end
+        fill_seen = fills
+    end
 end
 -- True when the phone's screen takes the wheel and the clicks.
 local function phone_takes(ped: string): boolean
@@ -699,6 +760,9 @@ end
 -- finds none 0.5 to 1.5 s after an app opens, until the player is back. But it also finds none
 -- on a home screen where nothing was moved yet, and nothing else tells the two apart, so
 -- there the player's own select press has to.
+-- An add-on app may keep the focus events of its own page to itself (VISF's Fappages does).
+-- Then its home icon counts as focused all the time the app is open, so a selected add-on icon
+-- means "in the app" until the player goes back or the focus moves to another icon.
 local APP_LOAD_S = 2
 local function in_app(now: number): boolean
     local ui: any = (vise :: any).gameui
@@ -710,6 +774,11 @@ local function in_app(now: number): boolean
         local ok, home = pcall(phone.is_open)
         if ok and home == true then
             home_known = true
+        elseif ok and filled_at >= away_since then
+            -- There is a home screen, but VISE has lost it: the phone was taken out again within
+            -- about 1.5 s, and the old screen's late end was taken for the new one's (VISE 1.2.0,
+            -- its pull request 582). Only the player's own clicks are left to go by.
+            return depth > 0
         elseif ok and home_known then -- opened straight in an app, by a message for example
             touched = false
             return true
@@ -718,11 +787,100 @@ local function in_app(now: number): boolean
     local ok, app, why = pcall(phone.selected_app)
     if ok and type(app) == "table" then
         touched = true
-        return now - select_at < APP_LOAD_S
+        if now - select_at < APP_LOAD_S then
+            held_app = if app.custom == true then app.id else nil
+            return true
+        elseif held_app ~= app.id then
+            held_app = nil
+        end
+        return held_app ~= nil
     elseif ok and why == "not_found" then
         return touched
     end
     return ok and app_open -- the home screen is just being filled: as before
+end
+local function press(action: number, times: number)
+    for _ = 1, times do
+        if #presses < 4 then
+            table.insert(presses, action)
+        end
+    end
+end
+-- The home screen's page, its number of pages, its icons and the focused one (all from 0).
+local function home_page(): (number?, number, number, number?)
+    local ui: any = (vise :: any).gameui
+    local phone: any = if type(ui) == "table" then ui.phone else nil
+    if type(phone) ~= "table" or phone.home_status == nil or phone.home_apps == nil then
+        return nil, 0, 0, nil
+    end
+    local ok, s = pcall(phone.home_status)
+    local ok2, rows = pcall(phone.home_apps)
+    if not ok or not ok2 or type(s) ~= "table" or type(rows) ~= "table" then
+        return nil, 0, 0, nil
+    end
+    local ok3, app = pcall(phone.selected_app)
+    return s.page_index, s.page_count, #rows, if ok3 and type(app) == "table" then app.slot else nil
+end
+-- The wheel goes past the last or first icon: asks the DLL for the page key.
+local function ask_page(page: number, forward: boolean, now: number): boolean
+    local ok, old = pcall(vise.storage.get, "turn")
+    local count = if ok and type(old) == "string" then tonumber(string.match(old, "^%d+")) else nil
+    if not pcall(vise.storage.set, "turn", string.format("%d:%s", ((count or 0) + 1) % 1000000, if forward then "d" else "u")) then
+        return false
+    end
+    turning = { from = page, forward = forward, till = now + TURN_S }
+    note(if forward then "phone: next page" else "phone: page before")
+    return true
+end
+-- Has the focus arrived where the last press sent it? Else a fast spin would run past the edge.
+local function arrived(now: number): boolean
+    local e = expect
+    if e == nil then
+        return true
+    end
+    local _, _, _, slot = home_page()
+    local since = e.since or now
+    e.since = since
+    if slot == e.to or (e.from ~= nil and slot ~= nil and slot ~= e.from) or now - since > ARRIVE_S then
+        expect = nil
+        return true
+    end
+    return false
+end
+-- One of the notches still owed becomes a press, or a page turn.
+local function take_step(now: number)
+    local forward = owed > 0
+    local one = if forward then 1 else -1
+    if app_open then
+        owed -= one
+        note("phone: up / down in an app")
+        press(if forward then PHONE_DOWN else PHONE_UP, 1)
+        return
+    end
+    local page, pages, icons, slot = home_page()
+    local at_end = slot ~= nil and slot == (if forward then icons - 1 else 0)
+    owed -= one
+    if at_end and can_turn and page ~= nil and (if forward then page + 1 < pages else page > 0) and ask_page(page, forward, now) then
+        return
+    end
+    note("phone: left / right on the home screen")
+    press(if forward then PHONE_RIGHT else PHONE_LEFT, 1)
+    if at_end then
+        owed = 0 -- nothing further that way
+    elseif slot ~= nil then
+        expect = { from = slot, to = slot + one, since = nil }
+    end
+end
+-- VISE keeps the column. The wheel goes on from the first icon, or back from the last.
+local function turn_wait(turn: Turn, now: number)
+    local page, _, icons, slot = home_page()
+    if page ~= nil and page ~= turn.from and slot ~= nil then
+        press(if turn.forward then PHONE_LEFT else PHONE_RIGHT, math.min(if turn.forward then slot else icons - 1 - slot, 3))
+        turning, expect = nil, { from = nil, to = if turn.forward then 0 else icons - 1, since = nil }
+    elseif now > turn.till then
+        note("phone: the page did not turn")
+        turning, touched, owed, click_waits = nil, false, 0, false
+    end
 end
 local function phone_tick(steps: number)
     local now = vise.time.clock()
@@ -733,37 +891,55 @@ local function phone_tick(steps: number)
     for _, action in PHONE_MUTED do
         call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
     end
-    app_open = in_app(now)
+    local was_open = app_open
+    if turning ~= nil then
+        app_open = false
+        turn_wait(turning :: Turn, now)
+    else
+        app_open = in_app(now)
+    end
+    if app_open ~= was_open then
+        owed, expect = 0, nil -- they were meant for the other screen
+    end
+    if not app_open then
+        depth = 0
+    elseif depth == 0 then
+        depth = 1
+    end
     -- Asked every tick, so that an old click is not found later.
     local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
-    if pointer_visible then
+    if pointer_visible or turning ~= nil then
         left, right = false, false
     end
     if now - (phone_since :: number) >= PHONE_SETTLE_S then
-        local function press(action: number, times: number)
-            for _ = 1, times do
-                if #presses < 4 then
-                    table.insert(presses, action)
-                end
-            end
-        end
         if steps ~= 0 then
-            local inside = app_open
-            note(if inside then "phone: up / down in an app" else "phone: left / right on the home screen")
-            if inside then
-                press(if steps > 0 then PHONE_DOWN else PHONE_UP, math.abs(steps))
-            else
-                press(if steps > 0 then PHONE_RIGHT else PHONE_LEFT, math.abs(steps))
+            if (steps > 0) ~= (owed > 0) then
+                owed = 0 -- turned the other way: the rest is not wanted any more
             end
+            owed = math.clamp(owed + steps, -OWED_MAX, OWED_MAX)
         end
+        if right then
+            owed, click_waits = 0, false
+        elseif left then
+            click_waits = true
+        end
+        if turning == nil and #presses == 0 and gap_ticks == 0 and arrived(now) and owed ~= 0 then
+            take_step(now)
+        end
+        left = click_waits and owed == 0 and turning == nil
         if left then
+            click_waits = false
             note("phone: select")
             press(PHONE_SELECT, 1)
+            depth = math.min(depth + 1, 2)
         end
         if right then
             note("phone: back")
             press(PHONE_BACK, 1)
-            select_at = -100
+            depth = math.max(depth - 1, 0)
+        end
+        if right or call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_BACK) == true then
+            select_at, held_app = -100, nil
         end
         if not app_open and (left or call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_SELECT) == true) then
             touched, select_at = true, now
@@ -844,6 +1020,7 @@ local function main_tick(_dt: number)
     end
     local seated = call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true
     in_seat = seated
+    watch_home(ped)
     if phone_takes(ped) then
         handles_wheel, want = true, nil
         for _, action in ACTIONS do
