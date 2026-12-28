@@ -7,7 +7,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.3.4"
+local VERSION = "1.3.5"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -648,13 +648,16 @@ local task_had_state = false
 -- also runs on for a moment after the state is over; that is the phone being put away.
 -- Is the phone's screen up? Read from the game's own list of screens (build 1.0.2.1, read only):
 -- the phone state can be -1 or run ahead of what is on screen. Nil when it cannot be read.
+-- These reads are slow (measured in Tequila native: 4 ms for the byte, 7 ms for the list), so ask
+-- only while the phone may be out, never on every tick. The answer is kept for KEEP_S.
 local screen_up: () -> boolean?
 do
     local LIST, PHONE_APP, UP = 0x0999ABD8, 0xC44A10D7, 2
-    local LOOK_S = 1.0
+    local KEEP_S, RETRY_S, NEW_S = 0.25, 5.0, 2.0
     local base: number? = nil
     local app: number? = nil
-    local looked = -100.0
+    local looked, asked, read_at = -100.0, -100.0, -100.0
+    local answer: boolean? = nil
     local function pointer(at: number): number
         local b = vise.memory.read(at, 8) :: buffer
         local p = buffer.readu32(b, 0) + buffer.readu32(b, 4) * 4294967296
@@ -679,15 +682,30 @@ do
     end
     function screen_up(): boolean?
         local now = vise.time.clock()
-        if now - looked > LOOK_S then
-            looked, app = now, nil
+        if now - asked > NEW_S then
+            app, looked, read_at = nil, -100.0, -100.0 -- taken out again: look it up afresh
+        end
+        asked = now
+        if now - read_at < KEEP_S then
+            return answer
+        end
+        read_at, answer = now, nil
+        if app == nil then
+            if now - looked < RETRY_S then
+                return nil
+            end
+            looked = now
             pcall(find)
         end
-        if app == nil then
-            return nil
+        if app ~= nil then
+            local ok, b = pcall(vise.memory.read, (app :: number) + 0x3A, 1)
+            if ok and b ~= nil then
+                answer = buffer.readu8(b :: buffer, 0) == UP
+            else
+                app = nil
+            end
         end
-        local ok, b = pcall(vise.memory.read, (app :: number) + 0x3A, 1)
-        return if ok and b ~= nil then buffer.readu8(b :: buffer, 0) == UP else nil
+        return answer
     end
 end
 local function phone_state(ped: string): number
@@ -696,12 +714,13 @@ local function phone_state(ped: string): number
         task_had_state = true
         return state
     end
+    if call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", ped, false) ~= true then
+        task_since, task_had_state = nil, false
+        return PHONE_AWAY
+    end
     local up = screen_up()
     if up ~= nil then
         return if up then PHONE_SCREEN else PHONE_AWAY
-    elseif call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", ped, false) ~= true then
-        task_since, task_had_state = nil, false
-        return PHONE_AWAY
     elseif task_had_state then
         return PHONE_AWAY
     end
@@ -1267,7 +1286,8 @@ local function main_tick(_dt: number)
     end
     phone_drop()
     -- A click that neither the phone nor a page of phone-kit gets: say why.
-    if not kit_page and screen_up() == true and (vise.input.just_pressed("LMB") or vise.input.just_pressed("RMB")) then
+    if not kit_page and (vise.input.just_pressed("LMB") or vise.input.just_pressed("RMB"))
+        and phone_state(ped) ~= PHONE_AWAY and screen_up() == true then
         log(string.format("phone: click not taken: state %d, switch %s, camera %s, scene %s", phone_state(ped), tostring(opt.phone),
             tostring(call("MOBILE::_IS_CELL_CAM_ACTIVE_FOR_PED", "h->b", ped)), tostring(vise.time.clock() < scene_until)))
     end

@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.3.4
+Mouse Wheel Switch and Phone 1.3.5
 ==================================
 
 The mouse wheel switches your weapons, and zooms while you aim through a scope. In a
@@ -136,7 +136,8 @@ HOW IT WORKS (for the curious)
   if Tab or Alt is held. If the script stops answering, LMB gets the wheel back
   after about a second.
 - For the scope the script presses the game's own zoom action. To know if the phone is on
-  screen it reads the game's list of open screens from memory. It only reads there.
+  screen it reads the game's list of open screens from memory, only while the phone may
+  be out. It only reads there.
 - wheelswitch.luau reads the counts and uses the game's own functions to switch the
   weapon or station. While it handles the wheel it mutes the game's next/previous
   weapon actions. With the phone out it presses the phone's own left, right, up, down,
@@ -148,6 +149,10 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.3.5  Fix: 1.3.4 lowered the frame rate all the time (about 32 fps became 25 on the test
+       PC, in Tequila). If you have 1.3.4, please update.
+       Updating from 1.3.4 or 1.2.6: only scripts\wheelswitch.luau changed. From older
+       versions: close the game and replace both files. Your settings are kept.
 1.3.4  New: while you aim through a scope that can zoom, the wheel zooms instead of
        switching guns. Can be turned off.
        New: wheel and mouse work in phone-kit apps such as Leonida Estates. Holding right
