@@ -1,12 +1,13 @@
 --!strict
 -- WheelSwitch: mouse wheel switches weapons, or radio stations in a vehicle while no gun is out.
+-- Aiming through a scope: wheel = zoom.
 -- With the phone out: wheel = left / right (up / down inside an app), left click = select, right click = back.
 -- Needs WheelSwitch.dll (VODKA\mods), which counts the wheel notches. It does not
 -- depend on VODKA's own "Scroll wheel switches weapons" and does not change it:
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.2.6"
+local VERSION = "1.3.4"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -134,6 +135,7 @@ local opt: { [string]: boolean } = {
     reverse = stored("reverse", false),
     station = stored("station", true),
     phone = stored("phone", true),
+    scope = stored("scope", true),
 }
 -- Sensitivity = wheel notches needed for one step.
 local LEVELS = { "High (every notch)", "Medium (2 notches)", "Low (3 notches)", "Very low (4 notches)" }
@@ -169,6 +171,7 @@ if okmenu and type(MenuBridge) == "table" then
     toggle("weapons", "Wheel switches weapons", "Scroll down = next weapon, up = previous. Off leaves the wheel to VODKA or LMB. Default: On.")
     toggle("radio", "Wheel changes radio in vehicles", "On: in a vehicle the wheel changes the radio station while your gun is hidden, and switches guns while a gun is out. Off: it always switches guns. Default: On.")
     toggle("phone", "Wheel and mouse control the phone", "With the phone out: the wheel moves left and right, and up and down inside apps. Left click selects, right click goes back. Not in calls or the phone's camera. Default: On.")
+    toggle("scope", "Wheel zooms scopes", "While you aim through a scope that can zoom: scroll up = closer, down = back. Your guns are not switched then. Off: the wheel switches guns there too. Default: On.")
     toggle("unarmed", "Include empty hands", "Putting the weapon away is one of the steps. Default: Off.")
     toggle("reverse", "Reverse wheel direction", "Scroll up = next, down = previous. Default: Off.")
     toggle("station", "Show radio station", "Shows the station's icon and name at the top of the screen when the wheel changes the station. Default: On.")
@@ -643,11 +646,59 @@ local task_had_state = false
 -- Taken out for a message, the phone opens straight in the chats, and its state stays -1 all the
 -- time (seen live: the wheel changed guns there). Only the ped's phone task tells of it. The task
 -- also runs on for a moment after the state is over; that is the phone being put away.
+-- Is the phone's screen up? Read from the game's own list of screens (build 1.0.2.1, read only):
+-- the phone state can be -1 or run ahead of what is on screen. Nil when it cannot be read.
+local screen_up: () -> boolean?
+do
+    local LIST, PHONE_APP, UP = 0x0999ABD8, 0xC44A10D7, 2
+    local LOOK_S = 1.0
+    local base: number? = nil
+    local app: number? = nil
+    local looked = -100.0
+    local function pointer(at: number): number
+        local b = vise.memory.read(at, 8) :: buffer
+        local p = buffer.readu32(b, 0) + buffer.readu32(b, 4) * 4294967296
+        assert(p > 65536 and p < 140737488355328)
+        return p
+    end
+    local function find()
+        if base == nil then
+            local raw: any = vise.native.call("VISE::_GAME_IMAGE_BASE", "->u64")
+            base = assert(tonumber(raw))
+        end
+        local list = pointer((base :: number) + LIST)
+        local rows = pointer(list + 0x20)
+        local count = math.min(buffer.readu16(vise.memory.read(list + 0x28, 2) :: buffer, 0), 64)
+        local b = vise.memory.read(rows, count * 16) :: buffer
+        for i = 0, count - 1 do
+            if buffer.readu32(b, i * 16) == PHONE_APP then
+                app = pointer(rows + i * 16 + 8)
+                return
+            end
+        end
+    end
+    function screen_up(): boolean?
+        local now = vise.time.clock()
+        if now - looked > LOOK_S then
+            looked, app = now, nil
+            pcall(find)
+        end
+        if app == nil then
+            return nil
+        end
+        local ok, b = pcall(vise.memory.read, (app :: number) + 0x3A, 1)
+        return if ok and b ~= nil then buffer.readu8(b :: buffer, 0) == UP else nil
+    end
+end
 local function phone_state(ped: string): number
     local state = call("MOBILE::_GET_MOBILE_PHONE_STATE_FOR_PED", "h->i32", ped)
     if type(state) == "number" and state ~= PHONE_AWAY then
         task_had_state = true
         return state
+    end
+    local up = screen_up()
+    if up ~= nil then
+        return if up then PHONE_SCREEN else PHONE_AWAY
     elseif call("PED::IS_PED_RUNNING_MOBILE_PHONE_TASK", "h,b->b", ped, false) ~= true then
         task_since, task_had_state = nil, false
         return PHONE_AWAY
@@ -676,6 +727,120 @@ local function busy(ped: string, radio: boolean): string?
         return "the game does not allow weapon changes here"
     end
     return nil
+end
+
+-- ---------------------------------------------------------------- scopes
+-- Aiming through a scope the wheel zooms. The game zooms on the left stick (read from its live
+-- control table: SNIPER_ZOOM_IN_ONLY / OUT_ONLY = stick up / down, the SECONDARY pair = D-pad; the
+-- plain SNIPER_ZOOM_IN / OUT are not mapped at all). A notch holds the input until the picture
+-- has zoomed by one step, and the first notch finds out which of these the game takes.
+local scope_tick: (hand: number, steps: number) -> boolean
+do
+    local SNIPERS = { [0xF6F083A9] = true, [0x2F824957] = true, [0x13A8DC79] = true, [0x3DB03763] = true, [0xC4E9D4ED] = true }
+    local SCOPE_FOV = 35 -- seen live: scope 25.9 and 12.3, iron sights 42 to 50
+    local COMING = 0.5 -- a sniper rifle on its way to the eye: notches wait for the scope
+    local STEP, HOLD_S = 1.15, 0.3
+    local OWED = 4
+    local AXIS = vise.joaat("INPUT_SNIPER_ZOOM")
+    local WAYS: { { any } } = { -- zoom in: input, value; zoom out: input, value
+        { vise.joaat("INPUT_SNIPER_ZOOM_IN_ONLY"), 1, vise.joaat("INPUT_SNIPER_ZOOM_OUT_ONLY"), 1 },
+        { AXIS, -1, AXIS, 1 },
+        { AXIS, 1, AXIS, -1 },
+        { vise.joaat("INPUT_SNIPER_ZOOM_IN_SECONDARY"), 1, vise.joaat("INPUT_SNIPER_ZOOM_OUT_SECONDARY"), 1 },
+    }
+    type Push = { closer: boolean, way: number, from: number, at: number }
+    local push: Push? = nil
+    local owed = 0 -- notches still to do, closer positive
+    local way: number? = nil -- the one that works
+    local zooms: { [number]: boolean } = {} -- weapons seen zooming
+    local dead: { [string]: boolean } = {} -- weapon, zoom and direction without an effect
+    -- Seen live: turned back at the end of the zoom, the first press did nothing and the next one worked.
+    local last_closer: boolean? = nil
+    local retried, rest_until = false, 0.0
+    local aim_since: number? = nil
+    local last_at, last_fov = -100.0, 0.0
+    local function key(hand: number, fov: number, closer: boolean): string
+        return string.format("%X:%d:%s", hand, math.floor(fov + 0.5), if closer then "in" else "out")
+    end
+    local function finish(hand: number, p: Push, fov: number)
+        if way ~= p.way then
+            way = p.way
+            log(string.format("scope: zoom input %d works", p.way))
+        end
+        zooms[hand] = true
+        last_closer, retried = p.closer, false
+        note(string.format("scope: zoom %.1f -> %.1f", p.from, fov))
+        push = nil
+        owed -= if p.closer then 1 else -1
+    end
+    local function follow(hand: number, p: Push, fov: number, now: number)
+        local change = if p.closer then p.from / fov else fov / p.from
+        if change >= STEP then
+            finish(hand, p, fov)
+        elseif now - p.at > HOLD_S then
+            if change > 1.03 then
+                finish(hand, p, fov) -- the last bit before the end
+            elseif way == nil and p.way < #WAYS then
+                p.way, p.from, p.at = p.way + 1, fov, now
+            elseif way ~= nil and last_closer ~= nil and last_closer ~= p.closer and not retried then
+                retried, push, rest_until = true, nil, now + 0.1
+                note("scope: no answer after turning back, once more")
+            else
+                push, owed = nil, 0
+                last_closer, retried = p.closer, false
+                dead[key(hand, fov, p.closer)] = true
+                note(string.format("scope: 0x%08X no further %s at %.1f", hand, if p.closer then "in" else "out", fov))
+            end
+        end
+    end
+    -- True while the wheel belongs to the scope.
+    function scope_tick(hand: number, steps: number): boolean
+        local now = vise.time.clock()
+        local fov = call("CAMERA::GET_FINAL_RENDERED_CAM_FOV", "->f32")
+        local aiming = opt.scope and hand ~= UNARMED and hand ~= 0 and type(fov) == "number" and fov > 0.5
+            and (call("PLAYER::IS_PLAYER_FREE_AIMING", "i32->b", 0) == true or (last_fov <= SCOPE_FOV and call("CAMERA::IS_AIM_CAM_ACTIVE", "->b") == true))
+        if not aiming or now - last_at > 0.4 then
+            push, owed, aim_since = nil, 0, nil
+        end
+        local still = math.abs(fov or 0) > 0 and math.abs(fov - last_fov) < 0.01 * fov
+        last_at, last_fov = now, if aiming then fov else 100
+        if not aiming then
+            return false
+        end
+        local since = aim_since or now
+        aim_since = since
+        if fov > SCOPE_FOV then
+            push = nil
+            if SNIPERS[hand] and now - since < COMING then
+                owed = math.clamp(owed - steps, -OWED, OWED)
+                return true
+            end
+            owed = 0
+            return false
+        end
+        -- A scope that moves in neither direction has no zoom: the wheel keeps switching guns there.
+        if not SNIPERS[hand] and not zooms[hand] and dead[key(hand, fov, true)] and dead[key(hand, fov, false)] then
+            return false
+        end
+        if steps ~= 0 then
+            if (steps < 0) ~= (owed > 0) then
+                owed = 0
+                push = nil
+            end
+            owed = math.clamp(owed - steps, -OWED, OWED)
+        end
+        if push ~= nil then
+            follow(hand, push :: Push, fov, now)
+        elseif owed ~= 0 and still and now >= rest_until then
+            push = { closer = owed > 0, way = way or 1, from = fov, at = now }
+        end
+        if push ~= nil then
+            local p = push :: Push
+            local w = WAYS[p.way]
+            call("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, if p.closer then w[1] else w[3], if p.closer then w[2] else w[4])
+        end
+        return true
+    end
 end
 
 -- The phone reads these; the arrow keys, Enter and Backspace arrive as the same ones.
@@ -779,7 +944,9 @@ local function in_app(now: number): boolean
             -- about 1.5 s, and the old screen's late end was taken for the new one's (VISE 1.2.0,
             -- its pull request 582). Only the player's own clicks are left to go by.
             return depth > 0
-        elseif ok and home_known then -- opened straight in an app, by a message for example
+        elseif ok and (home_known or fill_seen ~= nil) then
+            -- Opened straight in an app, by a message for example. A home screen is registered before
+            -- the phone is up (seen live), so this also holds for the first time the phone is out.
             touched = false
             return true
         end
@@ -908,8 +1075,16 @@ local function phone_tick(steps: number)
     end
     -- Asked every tick, so that an old click is not found later.
     local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
-    if pointer_visible or turning ~= nil then
+    if left and pointer_visible then
+        log("phone: click ignored: mouse pointer visible")
+    end
+    if turning ~= nil then
         left, right = false, false
+    elseif pointer_visible then
+        left = false -- it may be for a menu; going back is safe, and the player must get out
+    end
+    if (left or right) and now - (phone_since :: number) < PHONE_SETTLE_S then
+        log("phone: click ignored: the phone has just come up")
     end
     if now - (phone_since :: number) >= PHONE_SETTLE_S then
         if steps ~= 0 then
@@ -953,6 +1128,67 @@ local function phone_tick(steps: number)
         if press_ticks >= PRESS_TICKS then
             table.remove(presses, 1)
             press_ticks, gap_ticks = 0, GAP_TICKS
+        end
+    end
+end
+
+-- phone-kit pages (Leonida Estates). phone-kit takes the phone's buttons from the game and listens
+-- to a gamepad only, so with mouse and keyboard there was no sure way out of a page. Its own pad
+-- messages do the same: wheel = up / down, left click = A, right click = B. Holding right click or
+-- Backspace closes the page through phone-kit's own exit message, which also works when the page hangs.
+local kit_tick: (steps: number) -> ()
+local kit_drop: () -> ()
+do
+    local HOLD_S = 0.6
+    local since: number? = nil
+    local held_since: number? = nil
+    local left_over = 0
+    local function pad(button: string)
+        pcall(vise.events.emit, "phone_kit.to_host", { t = "pad", b = button })
+    end
+    function kit_drop()
+        since, held_since, left_over = nil, nil, 0
+    end
+    function kit_tick(steps: number)
+        local now = vise.time.clock()
+        if since == nil then
+            since = now
+            note("phone: wheel and mouse control a phone-kit page")
+        end
+        for _, action in PHONE_MUTED do
+            call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+        end
+        local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
+        if pointer_visible or now - (since :: number) < PHONE_SETTLE_S then
+            held_since, left_over = nil, 0
+            return
+        end
+        if steps ~= 0 then
+            if (steps > 0) ~= (left_over > 0) then
+                left_over = 0
+            end
+            left_over = math.clamp(left_over + steps, -OWED_MAX, OWED_MAX)
+        end
+        if right then
+            left_over = 0
+            pad("b")
+        elseif left_over ~= 0 then
+            pad(if left_over > 0 then "down" else "up")
+            left_over -= if left_over > 0 then 1 else -1
+        end
+        if left then
+            pad("a")
+        end
+        if vise.input.is_down("RMB") or vise.input.is_down("BACKSPACE") then
+            local from = held_since or now
+            held_since = from
+            if now - from >= HOLD_S then
+                held_since = nil
+                log("phone: page closed by holding back")
+                pcall(vise.events.emit, "phone_kit.host", { t = "exit" })
+            end
+        else
+            held_since = nil
         end
     end
 end
@@ -1030,7 +1266,28 @@ local function main_tick(_dt: number)
         return
     end
     phone_drop()
+    -- A click that neither the phone nor a page of phone-kit gets: say why.
+    if not kit_page and screen_up() == true and (vise.input.just_pressed("LMB") or vise.input.just_pressed("RMB")) then
+        log(string.format("phone: click not taken: state %d, switch %s, camera %s, scene %s", phone_state(ped), tostring(opt.phone),
+            tostring(call("MOBILE::_IS_CELL_CAM_ACTIVE_FOR_PED", "h->b", ped)), tostring(vise.time.clock() < scene_until)))
+    end
+    if opt.phone and kit_page and phone_state(ped) == PHONE_SCREEN and vise.time.clock() >= scene_until then
+        handles_wheel, want = true, nil
+        for _, action in ACTIONS do
+            call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+        end
+        kit_tick(if opt.reverse then -steps else steps)
+        return
+    end
+    kit_drop()
     local hand = held(ped)
+    if not seated and busy(ped, true) == nil and scope_tick(hand, if opt.reverse then -steps else steps) then
+        handles_wheel, want = true, nil
+        for _, action in ACTIONS do
+            call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+        end
+        return
+    end
     local gun_out = hand ~= UNARMED and hand ~= 0
     -- In a vehicle the game reports empty hands until the gun is pulled out.
     if not seated then

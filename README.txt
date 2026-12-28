@@ -1,14 +1,17 @@
-Mouse Wheel Switch and Phone 1.2.6
+Mouse Wheel Switch and Phone 1.3.4
 ==================================
 
-The mouse wheel switches your weapons. In a vehicle it changes the radio station,
-and shows the station's icon and name at the top of the screen. With the phone out,
-the mouse controls the phone. (Called Mouse Wheel Switch before 1.2.0.)
+The mouse wheel switches your weapons, and zooms while you aim through a scope. In a
+vehicle it changes the radio station, and shows the station's icon and name at the top
+of the screen. With the phone out, the mouse controls the phone. (Called Mouse Wheel
+Switch before 1.2.0.)
 For GTA VI on VODKA, Vodka Continued, Tequila or Larp More Better (LMB), with VISE.
 Settings are in the VISE menu (F4).
 
 WHAT IT DOES
 - On foot: scroll down = next weapon, scroll up = previous weapon.
+- Aiming through a scope that can zoom: scroll up = closer, down = back. Your guns are
+  not switched then. Aiming from the shoulder or with iron sights: the wheel switches guns.
 - In a vehicle, gun hidden: the wheel changes the radio station.
 - In a vehicle, gun out: the wheel switches your one-handed guns.
   Hide the gun and the wheel is back on the radio.
@@ -17,6 +20,9 @@ WHAT IT DOES
   camera are left alone.
 - If added apps give your home screen more than one page, scroll past the last icon
   for the next page, and up past the first icon for the page before.
+- In phone-kit apps (such as Leonida Estates): the wheel moves up and down, left click
+  selects, right click goes back. Hold right click or Backspace for about half a second
+  to close the app.
 - The station's icon and name show for about 2 seconds after each change. They
   come from your running game, so the names are the game's own.
 - Works whether VODKA's own "Scroll wheel switches weapons" is on or off. One
@@ -31,6 +37,7 @@ SETTINGS (F4 -> Extensions -> Mouse Wheel Switch and Phone)
 - Wheel switches weapons             default ON
 - Wheel changes radio in vehicles    default ON   (off: always switches guns)
 - Wheel and mouse control the phone  default ON
+- Wheel zooms scopes                 default ON
 - Include empty hands                default OFF
 - Reverse wheel direction            default OFF
 - Show radio station                 default ON
@@ -47,7 +54,8 @@ REQUIREMENTS
     Larp More Better (made for 0.8.1)
   New versions are now mainly tested on Tequila. The other launchers are still
   supported, but get less testing, so please report problems there.
-  The phone controls are new in 1.2.0 and so far only tested in Tequila.
+  The phone controls and the scope zoom are so far only tested in Tequila, the zoom
+  with one rifle (Shrewsbury SM-69).
 - GTA VI build 1.0.2.1
 - VODKA: "Native mods" enabled (it is by default)
 - Single player only
@@ -92,7 +100,8 @@ GOOD TO KNOW
   it out again.
 - If you select an app that does not open, the wheel moves up and down for about 2
   seconds before it moves left and right again.
-- Pages made with phone-kit (such as Leonida Estates) keep their own controls.
+- A scope without zoom: the first scroll in each direction does nothing while the mod
+  checks. After that the wheel switches guns there.
 - If you use vise-mnk, turn its wheel option off. It turns the wheel into gamepad
   presses, so one notch could do two things.
 - The first time you reach a station its icon can appear a moment after the name,
@@ -126,6 +135,8 @@ HOW IT WORKS (for the curious)
   reads that from the script's own settings file, and when the wheel turns it checks
   if Tab or Alt is held. If the script stops answering, LMB gets the wheel back
   after about a second.
+- For the scope the script presses the game's own zoom action. To know if the phone is on
+  screen it reads the game's list of open screens from memory. It only reads there.
 - wheelswitch.luau reads the counts and uses the game's own functions to switch the
   weapon or station. While it handles the wheel it mutes the game's next/previous
   weapon actions. With the phone out it presses the phone's own left, right, up, down,
@@ -137,6 +148,15 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.3.4  New: while you aim through a scope that can zoom, the wheel zooms instead of
+       switching guns. Can be turned off.
+       New: wheel and mouse work in phone-kit apps such as Leonida Estates. Holding right
+       click or Backspace closes the app.
+       Fix: the wheel went left and right in the messages when a text was the first thing
+       opened on the phone.
+       Fix: right click could be ignored after a text opened the phone.
+       Updating from 1.2.6: only scripts\wheelswitch.luau changed. From older versions:
+       close the game and replace both files. Your settings are kept.
 1.2.6  New: scrolling past the last or first icon turns the page of the phone's home
        screen, so apps on the second page can be reached with the wheel.
        Fix: fast scrolling on the phone no longer loses notches.
