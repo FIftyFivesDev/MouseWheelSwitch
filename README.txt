@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.3.5
+Mouse Wheel Switch and Phone 1.3.6
 ==================================
 
 The mouse wheel switches your weapons, and zooms while you aim through a scope. In a
@@ -16,8 +16,8 @@ WHAT IT DOES
 - In a vehicle, gun out: the wheel switches your one-handed guns.
   Hide the gun and the wheel is back on the radio.
 - With the phone out: the wheel moves left and right on the home screen, and up and
-  down inside apps. Left click selects, right click goes back. Calls and the phone's
-  camera are left alone.
+  down inside apps and in Reminders. Left click selects, right click goes back. Calls
+  and the phone's camera are left alone.
 - If added apps give your home screen more than one page, scroll past the last icon
   for the next page, and up past the first icon for the page before.
 - In phone-kit apps (such as Leonida Estates): the wheel moves up and down, left click
@@ -49,7 +49,7 @@ and are kept between sessions.
 
 REQUIREMENTS
 - One of these launchers, with VISE (0.9.9 or 0.9.10):
-    Tequila (tested on 0.8.1)
+    Tequila (tested on 0.8.1 and 0.8.3-rc2)
     VODKA (tested on 0.9.2) or Vodka Continued
     Larp More Better (made for 0.8.1)
   New versions are now mainly tested on Tequila. The other launchers are still
@@ -149,6 +149,10 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.3.6  Fix: when Reminders was the first thing opened on the phone, the wheel went left and
+       right instead of moving through the list.
+       Updating from 1.2.6 or newer: only scripts\wheelswitch.luau changed. From older
+       versions: close the game and replace both files. Your settings are kept.
 1.3.5  Fix: 1.3.4 lowered the frame rate all the time (about 32 fps became 25 on the test
        PC, in Tequila). If you have 1.3.4, please update.
        Updating from 1.3.4 or 1.2.6: only scripts\wheelswitch.luau changed. From older

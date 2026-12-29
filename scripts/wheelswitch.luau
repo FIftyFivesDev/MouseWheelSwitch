@@ -7,7 +7,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.3.5"
+local VERSION = "1.3.6"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -866,6 +866,7 @@ end
 local PHONE_LEFT, PHONE_RIGHT = vise.joaat("INPUT_GAME_MENU_LEFT"), vise.joaat("INPUT_GAME_MENU_RIGHT")
 local PHONE_UP, PHONE_DOWN = vise.joaat("INPUT_GAME_MENU_UP"), vise.joaat("INPUT_GAME_MENU_DOWN")
 local PHONE_SELECT, PHONE_BACK = vise.joaat("INPUT_GAME_MENU_ACCEPT"), vise.joaat("INPUT_GAME_MENU_CANCEL")
+local PHONE_OPTION = vise.joaat("INPUT_GAME_MENU_OPTION") -- Space on the home screen: the Reminders list
 -- What the mouse buttons would do besides.
 local PHONE_MUTED = { vise.joaat("INPUT_ATTACK"), vise.joaat("INPUT_AIM"), vise.joaat("INPUT_INTERACT_LOCKON"), vise.joaat("INPUT_VEH_AIM"), vise.joaat("INPUT_VEH_ATTACK") }
 local PRESS_TICKS, GAP_TICKS = 2, 2 -- the game must see each press start and end
@@ -1091,6 +1092,11 @@ local function phone_tick(steps: number)
         depth = 0
     elseif depth == 0 then
         depth = 1
+    end
+    -- The Reminders list has no focused icon, just like a home screen where nothing was moved yet:
+    -- only the key that opens it tells. If it does not open, the icon's focus soon says so.
+    if not app_open and turning == nil and call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_OPTION) == true then
+        touched, depth = true, 1
     end
     -- Asked every tick, so that an old click is not found later.
     local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
