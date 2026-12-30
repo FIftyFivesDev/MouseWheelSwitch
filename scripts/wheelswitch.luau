@@ -7,7 +7,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.3.6"
+local VERSION = "1.3.7"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -880,12 +880,21 @@ local home_known = false -- VISE has seen a home screen in this game
 local select_at = -100.0 -- when something was last selected on the home screen
 local held_app: number? = nil -- an open add-on app whose home icon still counts as focused
 local depth = 0 -- how far the clicks have gone in from the home screen: an app, a page in it
+local by_clicks, blind_told = false, false -- VISE cannot tell home screen and app apart: go by what the player opens and closes
+local key_select, key_back, own_press_at = false, false, -100.0
+-- With a reminder waiting, the home screen comes up with the Reminders card selected, above the icons. Right and
+-- left do nothing there, only down leads to the first icon. VISE reports no focus then, or takes the first icon as
+-- focused (measured live). So the first notch is checked: when it moved no icon, the way is down.
+type Probe = { down: boolean, from: number?, at: number, since: number? }
+local probe: Probe? = nil
+local icons_sure = false -- an icon has really had the focus since the phone came up
+local PROBE_S, READY_S = 0.12, 1.2 -- the phone takes no input in its first moment
 local fill_seen: number? = nil -- VISE's count of home screens filled
 local filled_at, away_since = -100.0, -50.0 -- the last one, and when the phone was last put away
 local phone_was_out = false
 -- Apps past the first 16 are on further pages of the home screen. VISE turns them on the real
 -- Down key in the bottom row and Up in the top row, not on the game's inputs, so the DLL presses it.
-type Turn = { from: number, forward: boolean, till: number }
+type Turn = { from: number, forward: boolean, till: number, lost: number? }
 local turning: Turn? = nil
 local TURN_S = 2.0
 -- Notches wait here, down positive, until the phone has taken the ones before.
@@ -908,6 +917,7 @@ local function phone_drop()
     phone_since, press_ticks, gap_ticks = nil, 0, 0
     app_open, touched, select_at, held_app, depth = false, false, -100, nil, 0
     turning, owed, click_waits, expect = nil, 0, false, nil
+    probe, icons_sure = nil, false
     table.clear(presses)
 end
 -- Every tick: was a home screen filled since the phone was last put away?
@@ -948,12 +958,27 @@ end
 -- An add-on app may keep the focus events of its own page to itself (VISF's Fappages does).
 -- Then its home icon counts as focused all the time the app is open, so a selected add-on icon
 -- means "in the app" until the player goes back or the focus moves to another icon.
+-- VISE's phone part can be missing: it switches itself off where a launcher has changed the game code it
+-- checks (reported for LMB 0.9.1, Clancy and Coroq). Then is_open is always false, the fill count stays 0
+-- and selected_app answers "not_supported", which must not be taken for an open app.
+local function vise_blind(phone: any): boolean
+    if type(phone) ~= "table" or phone.selected_app == nil then
+        return true
+    end
+    local ok, app, why = pcall(phone.selected_app)
+    return not ok or (type(app) ~= "table" and (why == "not_supported" or why == "game ui bridge unavailable"))
+end
 local APP_LOAD_S = 2
 local function in_app(now: number): boolean
     local ui: any = (vise :: any).gameui
     local phone: any = if type(ui) == "table" then ui.phone else nil
-    if type(phone) ~= "table" or phone.selected_app == nil then
-        return false
+    by_clicks = vise_blind(phone)
+    if by_clicks then
+        if not blind_told then
+            blind_told = true
+            log("phone: VISE does not see the home screen here, going by clicks")
+        end
+        return depth > 0
     end
     if phone.is_open ~= nil then
         local ok, home = pcall(phone.is_open)
@@ -963,6 +988,7 @@ local function in_app(now: number): boolean
             -- There is a home screen, but VISE has lost it: the phone was taken out again within
             -- about 1.5 s, and the old screen's late end was taken for the new one's (VISE 1.2.0,
             -- its pull request 582). Only the player's own clicks are left to go by.
+            by_clicks = true
             return depth > 0
         elseif ok and (home_known or fill_seen ~= nil) then
             -- Opened straight in an app, by a message for example. A home screen is registered before
@@ -1015,7 +1041,7 @@ local function ask_page(page: number, forward: boolean, now: number): boolean
     if not pcall(vise.storage.set, "turn", string.format("%d:%s", ((count or 0) + 1) % 1000000, if forward then "d" else "u")) then
         return false
     end
-    turning = { from = page, forward = forward, till = now + TURN_S }
+    turning = { from = page, forward = forward, till = now + TURN_S, lost = nil }
     note(if forward then "phone: next page" else "phone: page before")
     return true
 end
@@ -1051,11 +1077,69 @@ local function take_step(now: number)
         return
     end
     note("phone: left / right on the home screen")
+    if slot ~= nil and slot > 0 then
+        icons_sure = true
+    elseif forward and (not icons_sure or slot == nil) and not by_clicks and page ~= nil then
+        press(PHONE_RIGHT, 1)
+        probe = { down = false, from = slot, at = now, since = nil }
+        return
+    end
     press(if forward then PHONE_RIGHT else PHONE_LEFT, 1)
     if at_end then
         owed = 0 -- nothing further that way
     elseif slot ~= nil then
         expect = { from = slot, to = slot + one, since = nil }
+    end
+end
+-- True while it is still open whether the first notch reached the icons.
+local function probing(now: number): boolean
+    local p = probe
+    if p == nil then
+        return false
+    end
+    local up_at = phone_since or now
+    local _, _, _, slot = home_page()
+    local since = p.since or now
+    p.since = since
+    if slot ~= nil and slot > 0 then
+        if p.down then
+            press(PHONE_UP, 1) -- it was on the icons after all: back up the row
+            expect = { from = nil, to = 0, since = nil }
+        end
+    elseif slot == 0 and p.from == nil and p.at - up_at >= READY_S then
+        -- the focus has just come to the first icon
+    elseif now - since < PROBE_S then
+        return true
+    elseif not p.down then
+        if p.at - up_at >= READY_S then
+            note("phone: on the Reminders card, down to the icons")
+            press(PHONE_DOWN, 1)
+            probe = { down = true, from = slot, at = now, since = nil }
+        elseif now - up_at >= READY_S then
+            press(PHONE_RIGHT, 1) -- the first one may have come too early
+            probe = { down = false, from = slot, at = now, since = nil }
+        end
+        return true
+    end
+    probe, icons_sure = nil, true
+    return false
+end
+-- On a further page, Up in the top row is VISE's key for the page before. With a reminder waiting the game takes the
+-- same press to go up to the Reminders card; VISE then sees the focus move and does not turn, so there was no way
+-- back to the first page. The game does not get Up there. VISE reads the key itself and is not affected.
+local function keep_up_for_page()
+    local ui: any = (vise :: any).gameui
+    local phone: any = if type(ui) == "table" then ui.phone else nil
+    if type(phone) ~= "table" or phone.home_status == nil or phone.selected_app == nil then
+        return
+    end
+    local ok, s = pcall(phone.home_status)
+    if not ok or type(s) ~= "table" or type(s.page_index) ~= "number" or s.page_index <= 0 then
+        return
+    end
+    local ok2, app = pcall(phone.selected_app)
+    if ok2 and type(app) == "table" and type(app.slot) == "number" and app.slot < 4 then
+        call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, PHONE_UP, false)
     end
 end
 -- VISE keeps the column. The wheel goes on from the first icon, or back from the last.
@@ -1064,8 +1148,15 @@ local function turn_wait(turn: Turn, now: number)
     if page ~= nil and page ~= turn.from and slot ~= nil then
         press(if turn.forward then PHONE_LEFT else PHONE_RIGHT, math.min(if turn.forward then slot else icons - 1 - slot, 3))
         turning, expect = nil, { from = nil, to = if turn.forward then 0 else icons - 1, since = nil }
-    elseif now > turn.till then
-        note("phone: the page did not turn")
+        return
+    end
+    local lost = if page == turn.from and slot == nil then turn.lost or now else nil
+    turn.lost = lost
+    if now > turn.till or (lost ~= nil and now - lost > 0.4) then
+        note(if lost ~= nil then "phone: the page did not turn, the focus left the icons" else "phone: the page did not turn")
+        if lost ~= nil and not turn.forward then
+            press(PHONE_DOWN, 1) -- from the Reminders card back to the icons
+        end
         turning, touched, owed, click_waits = nil, false, 0, false
     end
 end
@@ -1074,6 +1165,10 @@ local function phone_tick(steps: number)
     if phone_since == nil then
         phone_since = now
         note("phone: wheel and mouse control it")
+        local ui: any = (vise :: any).gameui
+        if not task_had_state and vise_blind(if type(ui) == "table" then ui.phone else nil) then
+            depth = 2 -- opened by a message, straight in a chat: back, back, home
+        end
     end
     for _, action in PHONE_MUTED do
         call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
@@ -1085,8 +1180,11 @@ local function phone_tick(steps: number)
     else
         app_open = in_app(now)
     end
+    if not app_open and not by_clicks then
+        keep_up_for_page()
+    end
     if app_open ~= was_open then
-        owed, expect = 0, nil -- they were meant for the other screen
+        owed, expect, probe = 0, nil, nil -- they were meant for the other screen
     end
     if not app_open then
         depth = 0
@@ -1098,6 +1196,17 @@ local function phone_tick(steps: number)
     if not app_open and turning == nil and call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_OPTION) == true then
         touched, depth = true, 1
     end
+    -- The player's own keys (Enter, Backspace) count like the clicks. This script's presses read the same.
+    local sel = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_SELECT) == true
+    local back = call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, PHONE_BACK) == true
+    if by_clicks and now - own_press_at > 0.25 then
+        if sel and not key_select then
+            depth = math.min(depth + 1, 2)
+        elseif back and not key_back then
+            depth = math.max(depth - 1, 0)
+        end
+    end
+    key_select, key_back = sel, back
     -- Asked every tick, so that an old click is not found later.
     local left, right = vise.input.just_pressed("LMB"), vise.input.just_pressed("RMB")
     if left and pointer_visible then
@@ -1119,14 +1228,14 @@ local function phone_tick(steps: number)
             owed = math.clamp(owed + steps, -OWED_MAX, OWED_MAX)
         end
         if right then
-            owed, click_waits = 0, false
+            owed, click_waits, probe = 0, false, nil
         elseif left then
             click_waits = true
         end
-        if turning == nil and #presses == 0 and gap_ticks == 0 and arrived(now) and owed ~= 0 then
+        if turning == nil and #presses == 0 and gap_ticks == 0 and not probing(now) and arrived(now) and owed ~= 0 then
             take_step(now)
         end
-        left = click_waits and owed == 0 and turning == nil
+        left = click_waits and owed == 0 and turning == nil and probe == nil
         if left then
             click_waits = false
             note("phone: select")
@@ -1148,6 +1257,9 @@ local function phone_tick(steps: number)
     if gap_ticks > 0 then
         gap_ticks -= 1
     elseif #presses > 0 then
+        if presses[1] == PHONE_SELECT or presses[1] == PHONE_BACK then
+            own_press_at = now
+        end
         call("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, presses[1], 1)
         press_ticks += 1
         if press_ticks >= PRESS_TICKS then

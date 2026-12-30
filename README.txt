@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.3.6
+Mouse Wheel Switch and Phone 1.3.7
 ==================================
 
 The mouse wheel switches your weapons, and zooms while you aim through a scope. In a
@@ -20,6 +20,8 @@ WHAT IT DOES
   and the phone's camera are left alone.
 - If added apps give your home screen more than one page, scroll past the last icon
   for the next page, and up past the first icon for the page before.
+- If a reminder is waiting, the phone opens with the Reminders card selected. Scroll down
+  to get to the icons, or left click to open the reminder.
 - In phone-kit apps (such as Leonida Estates): the wheel moves up and down, left click
   selects, right click goes back. Hold right click or Backspace for about half a second
   to close the app.
@@ -49,7 +51,7 @@ and are kept between sessions.
 
 REQUIREMENTS
 - One of these launchers, with VISE (0.9.9 or 0.9.10):
-    Tequila (tested on 0.8.1 and 0.8.3-rc2)
+    Tequila (tested on 0.8.1, 0.8.3-rc2 and 1.0.0)
     VODKA (tested on 0.9.2) or Vodka Continued
     Larp More Better (made for 0.8.1)
   New versions are now mainly tested on Tequila. The other launchers are still
@@ -98,6 +100,9 @@ GOOD TO KNOW
 - Added apps do nothing? If you take the phone out again within about 1.5 seconds,
   VISE can lose track of the home screen. Put the phone away, wait 3 seconds and take
   it out again.
+- On some launchers VISE's phone support is off. The mod then goes by your clicks to know
+  if an app is open, and the wheel does not turn pages of the home screen. This is only
+  tested in a simulation so far, so please report problems.
 - If you select an app that does not open, the wheel moves up and down for about 2
   seconds before it moves left and right again.
 - A scope without zoom: the first scroll in each direction does nothing while the mod
@@ -141,7 +146,8 @@ HOW IT WORKS (for the curious)
 - wheelswitch.luau reads the counts and uses the game's own functions to switch the
   weapon or station. While it handles the wheel it mutes the game's next/previous
   weapon actions. With the phone out it presses the phone's own left, right, up, down,
-  select and back actions, and mutes shooting and aiming.
+  select and back actions, and mutes shooting and aiming. In the top row of a further
+  page of the home screen it keeps "up" from the game, so that VISE can turn the page.
 - Some antivirus programs may be wary of an unsigned DLL. The full source code is
   in the "source" folder. Build: source\build.sh (Zig 0.17.1).
 
@@ -149,6 +155,14 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.3.7  Fix: with a reminder waiting, the wheel did nothing on the home screen until you
+       pressed the down arrow.
+       Fix: with a reminder waiting, you could get stuck on the second page of the home
+       screen.
+       Fix: on launchers where VISE's phone support is off, scrolling down on the home
+       screen jumped a whole row of apps.
+       Updating from 1.2.6 or newer: only scripts\wheelswitch.luau changed. From older
+       versions: close the game and replace both files. Your settings are kept.
 1.3.6  Fix: when Reminders was the first thing opened on the phone, the wheel went left and
        right instead of moving through the list.
        Updating from 1.2.6 or newer: only scripts\wheelswitch.luau changed. From older
