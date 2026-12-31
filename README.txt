@@ -1,4 +1,4 @@
-Mouse Wheel Switch and Phone 1.3.7
+Mouse Wheel Switch and Phone 1.3.8
 ==================================
 
 The mouse wheel switches your weapons, and zooms while you aim through a scope. In a
@@ -100,8 +100,8 @@ GOOD TO KNOW
 - Added apps do nothing? If you take the phone out again within about 1.5 seconds,
   VISE can lose track of the home screen. Put the phone away, wait 3 seconds and take
   it out again.
-- On some launchers VISE's phone support is off. The mod then goes by your clicks to know
-  if an app is open, and the wheel does not turn pages of the home screen. This is only
+- On some setups VISE's phone support is off or does not find the home screen. The mod then
+  goes by your clicks to know if an app is open, and the wheel does not turn pages of the home screen. This is only
   tested in a simulation so far, so please report problems.
 - If you select an app that does not open, the wheel moves up and down for about 2
   seconds before it moves left and right again.
@@ -155,6 +155,10 @@ SOURCE AND UPDATES
 https://github.com/FIftyFivesDev/MouseWheelSwitch
 
 CHANGES
+1.3.8  Fix: if VISE does not find the phone's home screen, scrolling down there jumped a
+       whole row of apps, while apps worked normally.
+       Updating from 1.2.6 or newer: only scripts\wheelswitch.luau changed. From older
+       versions: close the game and replace both files. Your settings are kept.
 1.3.7  Fix: with a reminder waiting, the wheel did nothing on the home screen until you
        pressed the down arrow.
        Fix: with a reminder waiting, you could get stuck on the second page of the home

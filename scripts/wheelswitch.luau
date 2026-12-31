@@ -7,7 +7,7 @@
 -- while this script handles the wheel it only mutes the two game actions VODKA
 -- would use, so one notch never switches twice. In Larp More Better, which turns the
 -- wheel into D-pad presses, the DLL keeps a notch from it while this script handles it.
-local VERSION = "1.3.7"
+local VERSION = "1.3.8"
 local function log(m: string)
     vise.log("wheelswitch: " .. m)
 end
@@ -913,7 +913,19 @@ pcall(function()
     end)
 end)
 
+-- VISE's phone part can be ready and still never find the home screen (a player on Tequila 1.0). A phone opened by a
+-- message as the first thing in a session looks the same. So it is remembered whether this launcher ever showed a home
+-- screen: if not, or once the phone was out without one, the clicks decide.
+local home_ever = vise.storage.get("home") == true
+local outs_unseen = 0
+local function home_unseen(): boolean
+    return not home_known and (fill_seen or 0) == 0 and (not home_ever or outs_unseen > 0)
+end
+
 local function phone_drop()
+    if phone_since ~= nil and not home_known and (fill_seen or 0) == 0 then
+        outs_unseen += 1
+    end
     phone_since, press_ticks, gap_ticks = nil, 0, 0
     app_open, touched, select_at, held_app, depth = false, false, -100, nil, 0
     turning, owed, click_waits, expect = nil, 0, false, nil
@@ -940,6 +952,10 @@ local function watch_home(ped: string)
             filled_at = now
         end
         fill_seen = fills
+    end
+    if not home_ever and (home_known or (fill_seen or 0) > 0) then
+        home_ever = true
+        pcall(vise.storage.set, "home", true)
     end
 end
 -- True when the phone's screen takes the wheel and the clicks.
@@ -989,6 +1005,13 @@ local function in_app(now: number): boolean
             -- about 1.5 s, and the old screen's late end was taken for the new one's (VISE 1.2.0,
             -- its pull request 582). Only the player's own clicks are left to go by.
             by_clicks = true
+            return depth > 0
+        elseif ok and home_unseen() then
+            by_clicks = true
+            if not blind_told then
+                blind_told = true
+                log("phone: VISE has not found the home screen here, going by clicks")
+            end
             return depth > 0
         elseif ok and (home_known or fill_seen ~= nil) then
             -- Opened straight in an app, by a message for example. A home screen is registered before
@@ -1166,7 +1189,7 @@ local function phone_tick(steps: number)
         phone_since = now
         note("phone: wheel and mouse control it")
         local ui: any = (vise :: any).gameui
-        if not task_had_state and vise_blind(if type(ui) == "table" then ui.phone else nil) then
+        if not task_had_state and (home_unseen() or vise_blind(if type(ui) == "table" then ui.phone else nil)) then
             depth = 2 -- opened by a message, straight in a chat: back, back, home
         end
     end
